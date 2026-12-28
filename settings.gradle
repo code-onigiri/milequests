@@ -1,0 +1,17 @@
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+        maven { url = 'https://maven.neoforged.net/releases' }
+    }
+}
+
+plugins {
+    id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
+}
+
+rootProject.name = 'milequests'
+
+file('versions').listFiles().findAll { new File(it, 'build.gradle').file }.sort().each { dir ->
+    include dir.name
+    project(":${dir.name}").projectDir = dir
+}
