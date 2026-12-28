@@ -5,6 +5,7 @@ import dev.codeonigiri.milequests.data.Quest;
 import dev.codeonigiri.milequests.data.QuestBook;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -64,6 +65,23 @@ public final class QuestEngine {
             }
         }
         return result;
+    }
+
+    public static Set<String> claimedRewards(QuestBook book, Progress progress, Set<String> personalClaims) {
+        Set<String> claimed = new HashSet<>(personalClaims);
+        if (!progress.teamClaimed.isEmpty()) {
+            for (Quest quest : book.quests().values()) {
+                for (Map<String, Object> reward : quest.rewards()) {
+                    if (Maps.bool(reward, "team")) {
+                        String key = key(quest, reward);
+                        if (progress.teamClaimed.contains(key)) {
+                            claimed.add(key);
+                        }
+                    }
+                }
+            }
+        }
+        return claimed;
     }
 
     public static boolean canClaim(Progress progress, Set<String> claimed, Quest quest, Map<String, Object> reward) {

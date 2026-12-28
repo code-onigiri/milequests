@@ -151,8 +151,7 @@ public final class QuestServer {
     private void sendProgress(ServerPlayer player) {
         String id = player.getStringUUID();
         Progress progress = data.progressOf(id);
-        Set<String> claimed = new HashSet<>(data.claimedBy(id));
-        claimed.addAll(progress.teamClaimed);
+        Set<String> claimed = QuestEngine.claimedRewards(store.book(), progress, data.claimedBy(id));
         ProgressData.Team team = data.teamOf(id);
         send(player, Messages.of("progress",
                 "tasks", progress.tasks,
@@ -301,6 +300,7 @@ public final class QuestServer {
 
     private void handle(ServerPlayer player, Map<String, Object> message) {
         switch (Maps.str(message, "type")) {
+            case "open" -> open(player);
             case "submit" -> submit(player, message);
             case "check" -> check(player, message);
             case "claim" -> claim(player, message);
