@@ -49,7 +49,12 @@ public final class Toml {
         if (value instanceof Integer i) {
             return i.longValue();
         }
-        return value;
+        // Dates, inf and nan cannot be sent to clients.
+        if (value instanceof String || value instanceof Long || value instanceof Boolean
+                || value instanceof Double d && Double.isFinite(d)) {
+            return value;
+        }
+        throw new IllegalArgumentException("Unsupported value: " + value);
     }
 
     public static String write(Map<String, Object> map) {

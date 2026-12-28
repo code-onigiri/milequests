@@ -102,6 +102,18 @@ class QuestStoreTest {
     }
 
     @Test
+    void valuesThatCannotBeSentAreLoadErrors() throws IOException {
+        QuestStore store = new QuestStore(root);
+        store.saveChapter("start", Map.of());
+        for (String value : List.of("inf", "nan", "2026-01-01")) {
+            Files.writeString(root.resolve("chapters/start/a.toml"), "x = " + value + "\n");
+            store.reload();
+            assertEquals(1, store.errors().size(), value);
+            Messages.encode(store.book().toMap());
+        }
+    }
+
+    @Test
     void rejectsPathsCyclesAndUnknownChapters() {
         QuestStore store = new QuestStore(root);
         store.saveChapter("start", Map.of());
