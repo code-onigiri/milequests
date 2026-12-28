@@ -34,6 +34,7 @@ final class QuestView extends View {
     private double panY;
     private boolean centred;
     private int panelScroll;
+    private int sidebarScroll;
 
     private String pressed;
     private boolean panning;
@@ -202,7 +203,14 @@ final class QuestView extends View {
         g.fill(0, 0, SIDEBAR, height, PANEL);
         g.fill(SIDEBAR - 1, 0, SIDEBAR, height, EDGE);
         text(g, Component.translatable("milequests.title"), 6, 6, TEXT);
-        int y = TOP;
+        int bottom = height - (ClientState.team.isEmpty() ? 0 : 14);
+        int content = ClientState.book.chapters().size() * 22 + (editing ? 18 : 0);
+        sidebarScroll = Math.max(0, Math.min(sidebarScroll, content - (bottom - TOP)));
+        g.enableScissor(0, TOP, SIDEBAR, bottom);
+        if (mouseY < TOP || mouseY >= bottom) {
+            mouseX = -1;
+        }
+        int y = TOP - sidebarScroll;
         for (Chapter chapter : ClientState.book.chapters().values()) {
             boolean selected = chapter.id().equals(chapterId);
             boolean over = inside(mouseX, mouseY, 2, y, SIDEBAR - 5, 20);
@@ -212,13 +220,19 @@ final class QuestView extends View {
             ItemStack icon = GameObjects.stack(Maps.str(chapter.data(), "icon"));
             icon(g, icon.isEmpty() ? new ItemStack(Items.BOOK) : icon, 4, y + 2);
             fitted(g, Component.literal(chapter.title()), 24, y + 6, SIDEBAR - 30, TEXT);
-            hit(2, y, SIDEBAR - 5, 20, () -> select(chapter.id()));
+            int from = Math.max(TOP, y);
+            int to = Math.min(bottom, y + 20);
+            if (from < to) {
+                hit(2, from, SIDEBAR - 5, to - from, () -> select(chapter.id()));
+            }
             y += 22;
         }
-        if (editing) {
+        // Only once fully in view, so that it cannot be clicked while cut off.
+        if (editing && y + 2 >= TOP && y + 16 <= bottom) {
             button(g, Component.translatable("milequests.edit.newChapter"), 4, y + 2, mouseX, mouseY,
                     () -> editChapter(null));
         }
+        g.disableScissor();
         if (!ClientState.team.isEmpty()) {
             fitted(g, Component.translatable("milequests.team.label", ClientState.team), 6, height - 12,
                     SIDEBAR - 10, MUTED);
@@ -507,6 +521,8 @@ final class QuestView extends View {
     public boolean scroll(double x, double y, double amount) {
         if (openQuest != null) {
             panelScroll -= (int) (amount * 16);
+        } else if (x < SIDEBAR) {
+            sidebarScroll -= (int) (amount * 22);
         } else {
             panY += amount * 16;
         }
@@ -538,7 +554,7 @@ final class QuestView extends View {
                     .add(Component.translatable("milequests.edit.deleteQuest"),
                             () -> confirm(x, y, () -> ClientState.send("deleteQuest", "id", node.id())));
         } else if (x < SIDEBAR) {
-            int index = (y - TOP) / 22;
+            int index = (y - TOP + sidebarScroll) / 22;
             List<Chapter> chapters = List.copyOf(ClientState.book.chapters().values());
             if (y < TOP || index >= chapters.size()) {
                 return;
