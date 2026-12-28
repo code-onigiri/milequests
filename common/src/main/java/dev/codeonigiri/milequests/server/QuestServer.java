@@ -42,6 +42,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.BiConsumer;
 
@@ -100,6 +101,7 @@ public final class QuestServer {
             bookChanged();
         }
         if (ticks % 20 == 0) {
+            decoders.keySet().removeIf(id -> server.getPlayerList().getPlayer(UUID.fromString(id)) == null);
             server.getPlayerList().getPlayers().forEach(this::detect);
         }
         if (ticks % 600 == 0) {
