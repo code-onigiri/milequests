@@ -4,6 +4,8 @@ import dev.codeonigiri.milequests.data.Maps;
 import dev.codeonigiri.milequests.data.QuestBook;
 import dev.codeonigiri.milequests.net.Messages;
 import dev.codeonigiri.milequests.progress.Progress;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
 
 import java.util.HashSet;
 import java.util.List;
@@ -53,6 +55,13 @@ public final class ClientState {
                 }
                 case "progress" -> readProgress(message);
                 case "open" -> open();
+                case "completed" -> {
+                    var player = Minecraft.getInstance().player;
+                    if (player != null) {
+                        player.displayClientMessage(Component.translatable("milequests.completed",
+                                QuestText.title(Maps.str(message, "quest"), Maps.str(message, "title"))), false);
+                    }
+                }
                 default -> {
                 }
             }

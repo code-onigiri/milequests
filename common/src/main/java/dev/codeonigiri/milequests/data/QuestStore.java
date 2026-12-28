@@ -1,6 +1,12 @@
 package dev.codeonigiri.milequests.data;
 
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
+
 import java.io.IOException;
+import java.io.StringReader;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -8,10 +14,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.stream.Stream;
 
 /**
@@ -20,14 +28,17 @@ import java.util.stream.Stream;
  */
 public final class QuestStore {
     private static final String CHAPTER_FILE = "chapter.toml";
+    private static final Gson JSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
     private final Path chapters;
+    private final Path lang;
     private QuestBook book = new QuestBook();
     private List<String> errors = new ArrayList<>();
     private String fingerprint = "";
 
     public QuestStore(Path root) {
         this.chapters = root.resolve("chapters");
+        this.lang = root.resolve("lang");
     }
 
     public QuestBook book() {
@@ -91,8 +102,110 @@ public final class QuestStore {
             }
             loaded.add(chapter);
         }
-        book = new QuestBook(loaded);
+        book = new QuestBook(loaded, loadTranslations(failures));
         errors = failures;
+    }
+
+    private Map<String, Map<String, String>> loadTranslations(List<String> failures) {
+        Map<String, Map<String, String>> locales = new LinkedHashMap<>();
+        for (Path file : list(lang)) {
+            String name = file.getFileName().toString();
+            if (!isTranslationFile(file)) {
+                continue;
+            }
+            String locale = name.substring(0, name.length() - ".json".length());
+            if (!Ids.isValid(locale)) {
+                failures.add("lang/" + name + ": ids may only use a-z, 0-9, _ and -");
+                continue;
+            }
+            try {
+                locales.put(locale, readTranslations(file));
+            } catch (IOException | IllegalArgumentException | IllegalStateException e) {
+                failures.add("lang/" + name + ": " + e.getMessage());
+                locales.put(locale, book.translations(locale));
+            }
+        }
+        return locales;
+    }
+
+    private static boolean isTranslationFile(Path file) {
+        return file.getFileName().toString().endsWith(".json") && !Files.isDirectory(file);
+    }
+
+    private static Map<String, String> readTranslations(Path file) throws IOException {
+        Map<String, String> values = new TreeMap<>();
+        if (!Files.exists(file)) {
+            return values;
+        }
+        try (JsonReader json = new JsonReader(new StringReader(Files.readString(file, StandardCharsets.UTF_8)))) {
+            json.beginObject();
+            while (json.hasNext()) {
+                String key = json.nextName();
+                if (json.peek() != JsonToken.STRING) {
+                    throw new IllegalStateException("Expected a string for " + key);
+                }
+                values.put(key, json.nextString());
+            }
+            json.endObject();
+            if (json.peek() != JsonToken.END_DOCUMENT) {
+                throw new IllegalStateException("Unexpected data after the translation object");
+            }
+        }
+        return values;
+    }
+
+    private Path translationFile(String locale) {
+        requireValid(locale);
+        return lang.resolve(locale + ".json");
+    }
+
+    private static Map<String, String> editableTranslations(Path file) {
+        try {
+            return readTranslations(file);
+        } catch (IOException | IllegalArgumentException | IllegalStateException e) {
+            throw new IllegalArgumentException("Fix the file on disk first: lang/" + file.getFileName() + ": " + e.getMessage());
+        }
+    }
+
+    public void saveTranslations(String locale, Map<String, String> updates) {
+        Path file = translationFile(locale);
+        Map<String, String> values = editableTranslations(file);
+        updates.forEach((key, value) -> {
+            if (value.isEmpty()) {
+                values.remove(key);
+            } else {
+                values.put(key, value);
+            }
+        });
+        write(file, JSON.toJson(values) + "\n");
+        reload();
+    }
+
+    public record TranslationExport(Path file, int added, int total) {
+    }
+
+    public TranslationExport exportTranslations(String locale) {
+        Path file = translationFile(locale);
+        Map<String, String> values = editableTranslations(file);
+        int added = 0;
+        for (Map.Entry<String, String> entry : Translations.defaults(book).entrySet()) {
+            String current = values.get(entry.getKey());
+            if (current == null || (current.isEmpty() && !entry.getValue().isEmpty())) {
+                values.put(entry.getKey(), entry.getValue());
+                added++;
+            }
+        }
+        write(file, JSON.toJson(values) + "\n");
+        reload();
+        return new TranslationExport(file, added, values.size());
+    }
+
+    public int missingTranslations(String locale) {
+        requireValid(locale);
+        Map<String, String> values = book.translations(locale);
+        return (int) Translations.defaults(book).entrySet().stream()
+                .filter(entry -> !entry.getValue().isEmpty() && values.getOrDefault(entry.getKey(), "").isEmpty())
+                .count();
     }
 
     private Map<String, Object> read(Path file, List<String> failures) {
@@ -265,13 +378,23 @@ public final class QuestStore {
         for (Path dir : list(chapters)) {
             result.append(dir).append('\n');
             for (Path file : list(dir)) {
-                try {
-                    result.append(file).append(Files.size(file)).append(Files.getLastModifiedTime(file)).append('\n');
-                } catch (IOException e) {
-                    result.append(file).append('\n');
-                }
+                appendFingerprint(result, file);
+            }
+        }
+        for (Path file : list(lang)) {
+            if (isTranslationFile(file)) {
+                appendFingerprint(result, file);
             }
         }
         return result.toString();
+    }
+
+    private static void appendFingerprint(StringBuilder result, Path file) {
+        result.append(file);
+        try {
+            result.append(Files.size(file)).append(Files.getLastModifiedTime(file));
+        } catch (IOException ignored) {
+        }
+        result.append('\n');
     }
 }

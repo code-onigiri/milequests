@@ -16,8 +16,7 @@ final class Describe {
     private Describe() {
     }
 
-    static Component entry(Map<String, Object> entry) {
-        String title = Maps.str(entry, "title");
+    private static Component entry(Map<String, Object> entry, String title) {
         if (!title.isEmpty()) {
             return Component.literal(title);
         }
@@ -41,19 +40,21 @@ final class Describe {
     }
 
     /** Both item tasks and item rewards use the type {@code item}; only tasks say what to do. */
-    static Component task(Map<String, Object> task) {
-        if (Maps.str(task, "type").equals("item") && Maps.str(task, "title").isEmpty()) {
+    static Component task(String quest, Map<String, Object> task) {
+        String title = QuestText.entryTitle(quest, "task", task);
+        if (Maps.str(task, "type").equals("item") && title.isEmpty()) {
             return Component.translatable(
                     Maps.bool(task, "consume") ? "milequests.task.submit" : "milequests.task.collect", item(task));
         }
-        return entry(task);
+        return entry(task, title);
     }
 
-    static Component reward(Map<String, Object> reward) {
+    static Component reward(String quest, Map<String, Object> reward) {
+        Component label = entry(reward, QuestText.entryTitle(quest, "reward", reward));
         if (Maps.str(reward, "type").equals("item") && Maps.num(reward, "count", 1) > 1) {
-            return Component.empty().append(entry(reward)).append(" ×" + Maps.num(reward, "count", 1));
+            return Component.empty().append(label).append(" ×" + Maps.num(reward, "count", 1));
         }
-        return entry(reward);
+        return label;
     }
 
     private static Component item(Map<String, Object> entry) {
