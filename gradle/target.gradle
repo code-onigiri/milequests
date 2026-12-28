@@ -1,0 +1,33 @@
+// Settings shared by every directory under versions/.
+version = mod_version
+group = mod_group_id
+
+base {
+    archivesName = "${mod_id}-${loader}-${minecraft_version}"
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(java_version)
+
+sourceSets.main {
+    java.srcDir rootProject.file('common/src/main/java')
+    resources.srcDir rootProject.file('common/src/main/resources')
+}
+
+repositories {
+    mavenCentral()
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+tasks.named('processResources', ProcessResources) {
+    def props = [
+            'mod_id', 'mod_name', 'mod_version', 'mod_authors', 'mod_license', 'mod_description',
+            'minecraft_version', 'minecraft_version_range', 'loader_version_range', 'pack_format'
+    ].collectEntries { [it, project.property(it)] }
+    inputs.properties props
+    filesMatching(['META-INF/*mods.toml', 'pack.mcmeta']) {
+        expand props
+    }
+}

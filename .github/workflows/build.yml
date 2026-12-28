@@ -1,0 +1,48 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  targets:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: list
+        run: |
+          for dir in versions/*/; do
+            target=$(basename "$dir")
+            java=$(sed -n 's/^java_version=//p' "$dir/gradle.properties")
+            jq -nc --arg target "$target" --arg java "$java" '{target: $target, java: $java}'
+          done | jq -sc '{include: .}' | sed 's/^/matrix=/' >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: targets
+    runs-on: ubuntu-latest
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          # The last entry runs Gradle; the target's JDK is picked up as its toolchain.
+          java-version: |
+            ${{ matrix.java }}
+            21
+      - uses: gradle/actions/setup-gradle@v6
+      - run: ./gradlew :${{ matrix.target }}:build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: milequests-${{ matrix.target }}
+          path: versions/${{ matrix.target }}/build/libs/*.jar
+          if-no-files-found: error
