@@ -1,0 +1,74 @@
+package dev.codeonigiri.milequests.progress;
+
+import dev.codeonigiri.milequests.data.Maps;
+import dev.codeonigiri.milequests.data.Quest;
+import dev.codeonigiri.milequests.data.QuestBook;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** The rules of quest progression, shared by server and client. */
+public final class QuestEngine {
+    private QuestEngine() {
+    }
+
+    public static String key(Quest quest, Map<String, Object> entry) {
+        return quest.id() + "/" + Maps.str(entry, "id");
+    }
+
+    public static long required(Map<String, Object> task) {
+        return switch (Maps.str(task, "type")) {
+            case "checkbox", "dimension", "location" -> 1;
+            default -> Math.max(1, Maps.num(task, "count", 1));
+        };
+    }
+
+    public static boolean isUnlocked(Progress progress, Quest quest) {
+        return progress.completed.containsAll(quest.dependencies());
+    }
+
+    /** Whether tasks of this quest can currently advance. */
+    public static boolean isActive(Progress progress, Quest quest) {
+        return !progress.completed.contains(quest.id()) && isUnlocked(progress, quest);
+    }
+
+    public static long value(Progress progress, Quest quest, Map<String, Object> task) {
+        return Math.min(required(task), progress.tasks.getOrDefault(key(quest, task), 0L));
+    }
+
+    /** Raises a task to {@code value}; progress never goes backwards. */
+    public static boolean raise(Progress progress, Quest quest, Map<String, Object> task, long value) {
+        long next = Math.min(required(task), value);
+        if (next <= value(progress, quest, task)) {
+            return false;
+        }
+        progress.tasks.put(key(quest, task), next);
+        return true;
+    }
+
+    /** Marks every quest whose tasks are done as completed and returns the newly completed ones. */
+    public static List<Quest> complete(QuestBook book, Progress progress) {
+        List<Quest> result = new ArrayList<>();
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (Quest quest : book.quests().values()) {
+                if (isActive(progress, quest)
+                        && quest.tasks().stream().allMatch(task -> value(progress, quest, task) >= required(task))) {
+                    progress.completed.add(quest.id());
+                    result.add(quest);
+                    changed = true;
+                }
+            }
+        }
+        return result;
+    }
+
+    public static boolean canClaim(Progress progress, Set<String> claimed, Quest quest, Map<String, Object> reward) {
+        String key = key(quest, reward);
+        return progress.completed.contains(quest.id()) && !claimed.contains(key)
+                && !(Maps.bool(reward, "team") && progress.teamClaimed.contains(key));
+    }
+}

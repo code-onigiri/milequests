@@ -1,0 +1,646 @@
+package dev.codeonigiri.milequests.client;
+
+import dev.codeonigiri.milequests.GameObjects;
+import dev.codeonigiri.milequests.data.Chapter;
+import dev.codeonigiri.milequests.data.EntryType;
+import dev.codeonigiri.milequests.data.Ids;
+import dev.codeonigiri.milequests.data.Maps;
+import dev.codeonigiri.milequests.data.Quest;
+import dev.codeonigiri.milequests.progress.QuestEngine;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.network.chat.Component;
+import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** The quest book: chapter list, quest tree and the panel of the opened quest. */
+final class QuestView extends View {
+    private static final int SIDEBAR = 110;
+    private static final int TOP = 20;
+    private static final int GRID = 32;
+    private static final int NODE = 24;
+
+    private String chapterId = "";
+    private String openQuest;
+    private String linking;
+    private Menu menu;
+    private boolean editing;
+    private double panX;
+    private double panY;
+    private boolean centred;
+    private int panelScroll;
+    private int sidebarScroll;
+
+    private String pressed;
+    private boolean panning;
+    private double dragX;
+    private double dragY;
+
+    @Override
+    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        clearHits();
+        editing &= ClientState.canEdit;
+        Chapter chapter = chapter();
+        g.fill(0, 0, width, height, 0xD0101014);
+        boolean modal = openQuest != null || menu != null;
+        int hoverX = modal ? -1 : mouseX;
+        int hoverY = modal ? -1 : mouseY;
+
+        Quest hovered = chapter == null ? null : tree(g, chapter, hoverX, hoverY);
+        sidebar(g, hoverX, hoverY);
+        header(g, chapter, hoverX, hoverY);
+        if (hovered != null && !modal && pressed == null) {
+            tooltip(g, hovered, mouseX, mouseY);
+        }
+        if (openQuest != null) {
+            Quest quest = ClientState.book.quests().get(openQuest);
+            if (quest == null) {
+                openQuest = null;
+            } else {
+                panel(g, quest, menu == null ? mouseX : -1, menu == null ? mouseY : -1);
+            }
+        }
+        if (menu != null) {
+            menu(g, menu, mouseX, mouseY, () -> menu = null);
+        }
+    }
+
+    private Chapter chapter() {
+        Chapter chapter = ClientState.book.chapters().get(chapterId);
+        if (chapter == null && !ClientState.book.chapters().isEmpty()) {
+            chapter = ClientState.book.chapters().values().iterator().next();
+            select(chapter.id());
+        }
+        return chapter;
+    }
+
+    private void select(String id) {
+        chapterId = id;
+        centred = false;
+    }
+
+    private int nodeX(Quest quest) {
+        return (int) panX + quest.x() * GRID - NODE / 2;
+    }
+
+    private int nodeY(Quest quest) {
+        return (int) panY + quest.y() * GRID - NODE / 2;
+    }
+
+    private Quest nodeAt(double x, double y) {
+        Chapter chapter = chapter();
+        if (chapter == null || x < SIDEBAR || y < TOP) {
+            return null;
+        }
+        for (Quest quest : chapter.quests().values()) {
+            if (inside(x, y, nodeX(quest), nodeY(quest), NODE, NODE)) {
+                return quest;
+            }
+        }
+        return null;
+    }
+
+    private Quest tree(GuiGraphics g, Chapter chapter, int mouseX, int mouseY) {
+        if (!centred && !chapter.quests().isEmpty()) {
+            centred = true;
+            var quests = chapter.quests().values();
+            int minX = quests.stream().mapToInt(Quest::x).min().orElse(0);
+            int maxX = quests.stream().mapToInt(Quest::x).max().orElse(0);
+            int minY = quests.stream().mapToInt(Quest::y).min().orElse(0);
+            int maxY = quests.stream().mapToInt(Quest::y).max().orElse(0);
+            panX = SIDEBAR + (width - SIDEBAR) / 2.0 - (minX + maxX) * GRID / 2.0;
+            panY = TOP + (height - TOP) / 2.0 - (minY + maxY) * GRID / 2.0;
+        } else if (!centred) {
+            centred = true;
+            panX = SIDEBAR + (width - SIDEBAR) / 2.0;
+            panY = TOP + (height - TOP) / 2.0;
+        }
+        g.enableScissor(SIDEBAR, TOP, width, height);
+        for (Quest quest : chapter.quests().values()) {
+            for (String dependency : quest.dependencies()) {
+                Quest from = chapter.quests().get(dependency);
+                if (from != null) {
+                    line(g, nodeX(from) + NODE / 2, nodeY(from) + NODE / 2,
+                            nodeX(quest) + NODE / 2, nodeY(quest) + NODE / 2,
+                            ClientState.progress.completed.contains(dependency) ? 0xFF4E9E4E : 0xFF5A5A62);
+                }
+            }
+        }
+        Quest hovered = null;
+        for (Quest quest : chapter.quests().values()) {
+            int x = nodeX(quest);
+            int y = nodeY(quest);
+            boolean done = ClientState.progress.completed.contains(quest.id());
+            boolean unlocked = QuestEngine.isUnlocked(ClientState.progress, quest);
+            boolean over = mouseX >= SIDEBAR && mouseY >= TOP && inside(mouseX, mouseY, x, y, NODE, NODE);
+            boolean claimable = claimable(quest);
+            int edge = quest.id().equals(linking) ? 0xFF6BB8FF
+                    : claimable ? GOLD : done ? GOOD : unlocked ? 0xFFD8D8D8 : EDGE;
+            frame(g, x, y, NODE, NODE, over ? 0xFF4A4A56 : done ? 0xFF23382A : 0xFF2C2C32, edge);
+            icon(g, Describe.icon(quest), x + 4, y + 4);
+            g.pose().pushPose();
+            g.pose().translate(0, 0, 200);
+            if (!unlocked && !done) {
+                g.fill(x + 1, y + 1, x + NODE - 1, y + NODE - 1, 0xA0101014);
+            }
+            if (claimable) {
+                text(g, Component.literal("!"), x + NODE - 4, y - 2, GOLD);
+            }
+            g.pose().popPose();
+            if (over) {
+                hovered = quest;
+            }
+        }
+        if (chapter.quests().isEmpty()) {
+            text(g, Component.translatable(editing ? "milequests.empty.edit" : "milequests.empty.chapter"),
+                    SIDEBAR + 10, TOP + 10, MUTED);
+        }
+        g.disableScissor();
+        return hovered;
+    }
+
+    private static void line(GuiGraphics g, int x1, int y1, int x2, int y2, int color) {
+        int steps = Math.max(1, Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1)));
+        for (int i = 0; i <= steps; i++) {
+            int x = x1 + (x2 - x1) * i / steps;
+            int y = y1 + (y2 - y1) * i / steps;
+            g.fill(x - 1, y - 1, x + 1, y + 1, color);
+        }
+    }
+
+    private boolean claimable(Quest quest) {
+        return quest.rewards().stream()
+                .anyMatch(reward -> QuestEngine.canClaim(ClientState.progress, ClientState.claimed, quest, reward));
+    }
+
+    private void tooltip(GuiGraphics g, Quest quest, int mouseX, int mouseY) {
+        List<Component> lines = new ArrayList<>();
+        lines.add(title(quest));
+        String subtitle = Maps.str(quest.data(), "subtitle");
+        if (!subtitle.isEmpty()) {
+            lines.add(Component.literal(subtitle));
+        }
+        boolean done = ClientState.progress.completed.contains(quest.id());
+        lines.add(Component.translatable(claimable(quest) ? "milequests.state.claimable"
+                : done ? "milequests.state.completed"
+                : QuestEngine.isUnlocked(ClientState.progress, quest) ? "milequests.state.available"
+                : "milequests.state.locked"));
+        g.renderComponentTooltip(font(), lines, mouseX, mouseY);
+    }
+
+    private static Component title(Quest quest) {
+        return quest.title().isEmpty()
+                ? Component.translatable("milequests.untitled")
+                : Component.literal(quest.title());
+    }
+
+    private void sidebar(GuiGraphics g, int mouseX, int mouseY) {
+        g.fill(0, 0, SIDEBAR, height, PANEL);
+        g.fill(SIDEBAR - 1, 0, SIDEBAR, height, EDGE);
+        text(g, Component.translatable("milequests.title"), 6, 6, TEXT);
+        int bottom = sidebarBottom();
+        int content = ClientState.book.chapters().size() * 22 + (editing ? 18 : 0);
+        sidebarScroll = Math.max(0, Math.min(sidebarScroll, content - (bottom - TOP)));
+        g.enableScissor(0, TOP, SIDEBAR, bottom);
+        if (mouseY < TOP || mouseY >= bottom) {
+            mouseX = -1;
+        }
+        int y = TOP - sidebarScroll;
+        for (Chapter chapter : ClientState.book.chapters().values()) {
+            boolean selected = chapter.id().equals(chapterId);
+            boolean over = inside(mouseX, mouseY, 2, y, SIDEBAR - 5, 20);
+            if (selected || over) {
+                g.fill(2, y, SIDEBAR - 3, y + 20, selected ? 0xFF50567A : 0xFF36363E);
+            }
+            ItemStack icon = GameObjects.stack(Maps.str(chapter.data(), "icon"));
+            icon(g, icon.isEmpty() ? new ItemStack(Items.BOOK) : icon, 4, y + 2);
+            fitted(g, Component.literal(chapter.title()), 24, y + 6, SIDEBAR - 30, TEXT);
+            int from = Math.max(TOP, y);
+            int to = Math.min(bottom, y + 20);
+            if (from < to) {
+                hit(2, from, SIDEBAR - 5, to - from, () -> select(chapter.id()));
+            }
+            y += 22;
+        }
+        // Only once fully in view, so that it cannot be clicked while cut off.
+        if (editing && y + 2 >= TOP && y + 16 <= bottom) {
+            button(g, Component.translatable("milequests.edit.newChapter"), 4, y + 2, mouseX, mouseY,
+                    () -> editChapter(null));
+        }
+        g.disableScissor();
+        if (!ClientState.team.isEmpty()) {
+            fitted(g, Component.translatable("milequests.team.label", ClientState.team), 6, height - 12,
+                    SIDEBAR - 10, MUTED);
+        }
+    }
+
+    private void header(GuiGraphics g, Chapter chapter, int mouseX, int mouseY) {
+        g.fill(SIDEBAR, 0, width, TOP, 0xE0202024);
+        int right = width - 4;
+        if (ClientState.canEdit) {
+            Component label = Component.translatable(editing ? "milequests.edit.done" : "milequests.edit.start");
+            right -= buttonWidth(label);
+            button(g, label, right, 3, mouseX, mouseY, () -> {
+                editing = !editing;
+                linking = null;
+            });
+        }
+        Component heading = linking != null
+                ? Component.translatable("milequests.edit.linking")
+                : chapter == null
+                ? Component.translatable(editing ? "milequests.empty.editBook" : "milequests.empty.book")
+                : Component.literal(chapter.title());
+        fitted(g, heading, SIDEBAR + 8, 6, right - SIDEBAR - 14, linking != null ? GOLD : TEXT);
+        if (editing) {
+            int y = height - 11;
+            for (String error : ClientState.errors) {
+                fitted(g, Component.literal(error.replace('\n', ' ')), SIDEBAR + 4, y, width - SIDEBAR - 8, BAD);
+                y -= 10;
+            }
+        }
+    }
+
+    // Quest panel
+
+    private void panel(GuiGraphics g, Quest quest, int mouseX, int mouseY) {
+        clearHits();
+        hit(0, 0, width, height, () -> openQuest = null);
+        int w = Math.min(280, width - 16);
+        int inner = w - 16;
+        List<FormattedCharSequence> description = new ArrayList<>();
+        for (String paragraph : Maps.strings(quest.data(), "description")) {
+            if (paragraph.isEmpty()) {
+                description.add(FormattedCharSequence.EMPTY);
+            } else {
+                description.addAll(font().split(Component.literal(paragraph), inner));
+            }
+        }
+        int content = contentHeight(quest, description.size());
+        int h = Math.min(content + 30, height - 16);
+        int x = (width - w) / 2;
+        int y = (height - h) / 2;
+        panelScroll = Math.max(0, Math.min(panelScroll, content + 30 - h));
+
+        g.pose().pushPose();
+        g.pose().translate(0, 0, 200);
+        g.fill(0, 0, width, height, 0x80000000);
+        frame(g, x, y, w, h, PANEL, EDGE);
+        hit(x, y, w, h, () -> {
+        });
+        fitted(g, title(quest), x + 8, y + 8, inner - 20, GOLD);
+        button(g, Component.literal("x"), x + w - 21, y + 5, mouseX, mouseY, () -> openQuest = null);
+        g.fill(x + 1, y + 22, x + w - 1, y + 23, EDGE);
+
+        int top = y + 24;
+        int bottom = y + h - 2;
+        g.enableScissor(x + 1, top, x + w - 1, bottom);
+        boolean visible = mouseY >= top && mouseY < bottom;
+        int mx = visible ? mouseX : -1;
+        int my = visible ? mouseY : -1;
+        int row = top + 4 - panelScroll;
+        String subtitle = Maps.str(quest.data(), "subtitle");
+        if (!subtitle.isEmpty()) {
+            fitted(g, Component.literal(subtitle), x + 8, row, inner, MUTED);
+            row += 12;
+        }
+        for (FormattedCharSequence line : description) {
+            g.drawString(font(), line, x + 8, row, TEXT, false);
+            row += 10;
+        }
+        row += 4;
+        boolean unlocked = QuestEngine.isUnlocked(ClientState.progress, quest);
+        boolean done = ClientState.progress.completed.contains(quest.id());
+        if (!unlocked && !done) {
+            for (String dependency : quest.dependencies()) {
+                Quest required = ClientState.book.quests().get(dependency);
+                if (!ClientState.progress.completed.contains(dependency)) {
+                    fitted(g, Component.translatable("milequests.requires",
+                            required == null ? Component.literal(dependency) : title(required)),
+                            x + 8, row, inner, BAD);
+                    row += 10;
+                }
+            }
+            row += 4;
+        }
+        text(g, Component.translatable("milequests.tasks"), x + 8, row, MUTED);
+        row += 12;
+        for (Map<String, Object> task : quest.tasks()) {
+            taskRow(g, quest, task, x + 8, row, inner, unlocked && !done, mx, my, top, bottom);
+            row += 20;
+        }
+        row += 4;
+        text(g, Component.translatable("milequests.rewards"), x + 8, row, MUTED);
+        row += 12;
+        for (Map<String, Object> reward : quest.rewards()) {
+            row = rewardRow(g, quest, reward, x + 8, row, inner, mx, my, top, bottom);
+        }
+        g.disableScissor();
+        g.pose().popPose();
+    }
+
+    private int contentHeight(Quest quest, int descriptionLines) {
+        int result = 8 + descriptionLines * 10 + quest.tasks().size() * 20 + 32;
+        if (!Maps.str(quest.data(), "subtitle").isEmpty()) {
+            result += 12;
+        }
+        if (!QuestEngine.isUnlocked(ClientState.progress, quest)) {
+            result += quest.dependencies().size() * 10 + 4;
+        }
+        for (Map<String, Object> reward : quest.rewards()) {
+            result += 20;
+            if (Maps.str(reward, "type").equals("choice")) {
+                result += Maps.maps(reward, "entries").size() * 20;
+            }
+        }
+        return result;
+    }
+
+    /** A button inside the scrolled panel, clickable only where it can be seen. */
+    private void rowButton(GuiGraphics g, Component label, int right, int y, int mouseX, int mouseY,
+            int top, int bottom, Runnable action) {
+        int x = right - buttonWidth(label);
+        button(g, label, x, y + 1, mouseX, mouseY, () -> {
+        });
+        if (y + 15 > top && y + 1 < bottom) {
+            hit(x, Math.max(top, y + 1), buttonWidth(label), Math.min(bottom, y + 15) - Math.max(top, y + 1), action);
+        }
+    }
+
+    private void taskRow(GuiGraphics g, Quest quest, Map<String, Object> task, int x, int y, int width,
+            boolean active, int mouseX, int mouseY, int top, int bottom) {
+        icon(g, Describe.icon(task), x, y);
+        long required = QuestEngine.required(task);
+        boolean done = ClientState.progress.completed.contains(quest.id());
+        long value = done ? required : QuestEngine.value(ClientState.progress, quest, task);
+        boolean complete = value >= required;
+        String type = Maps.str(task, "type");
+        String status = required > 1 ? value + "/" + required : complete ? "✔" : "";
+        int right = x + width;
+        Runnable act = null;
+        Component label = null;
+        if (active && !complete && type.equals("checkbox")) {
+            label = Component.translatable("milequests.action.check");
+            act = () -> ClientState.send("check", "quest", quest.id(), "task", Maps.str(task, "id"));
+        } else if (active && !complete && type.equals("item") && Maps.bool(task, "consume")) {
+            label = Component.translatable("milequests.action.submit");
+            act = () -> ClientState.send("submit", "quest", quest.id(), "task", Maps.str(task, "id"));
+        }
+        if (label != null) {
+            rowButton(g, label, right, y, mouseX, mouseY, top, bottom, act);
+            right -= buttonWidth(label) + 4;
+        }
+        if (!status.isEmpty()) {
+            right -= font().width(status);
+            text(g, Component.literal(status), right, y + 4, complete ? GOOD : TEXT);
+            right -= 4;
+        }
+        fitted(g, Describe.task(task), x + 20, y + 4, right - x - 22, complete ? GOOD : TEXT);
+    }
+
+    private int rewardRow(GuiGraphics g, Quest quest, Map<String, Object> reward, int x, int y, int width,
+            int mouseX, int mouseY, int top, int bottom) {
+        String id = Maps.str(reward, "id");
+        boolean choice = Maps.str(reward, "type").equals("choice");
+        boolean claimable = QuestEngine.canClaim(ClientState.progress, ClientState.claimed, quest, reward);
+        boolean claimed = ClientState.claimed.contains(QuestEngine.key(quest, reward));
+        icon(g, Describe.icon(reward), x, y);
+        int right = x + width;
+        if (claimed) {
+            Component label = Component.translatable("milequests.state.claimed");
+            right -= font().width(label);
+            text(g, label, right, y + 4, GOOD);
+        } else if (claimable && !choice) {
+            Component label = Component.translatable("milequests.action.claim");
+            rowButton(g, label, right, y, mouseX, mouseY, top, bottom,
+                    () -> ClientState.send("claim", "quest", quest.id(), "reward", id));
+            right -= buttonWidth(label);
+        }
+        fitted(g, Describe.reward(reward), x + 20, y + 4, right - x - 24, TEXT);
+        y += 20;
+        if (choice) {
+            List<Map<String, Object>> entries = Maps.maps(reward, "entries");
+            for (int i = 0; i < entries.size(); i++) {
+                int index = i;
+                icon(g, Describe.icon(entries.get(i)), x + 16, y);
+                int end = x + width;
+                if (claimable) {
+                    Component label = Component.translatable("milequests.action.take");
+                    rowButton(g, label, end, y, mouseX, mouseY, top, bottom,
+                            () -> ClientState.send("claim", "quest", quest.id(), "reward", id, "choice", index));
+                    end -= buttonWidth(label);
+                }
+                fitted(g, Describe.reward(entries.get(i)), x + 36, y + 4, end - x - 40, MUTED);
+                y += 20;
+            }
+        }
+        return y;
+    }
+
+    // Input
+
+    @Override
+    public boolean mouseClicked(double x, double y, int button) {
+        if (openQuest != null || menu != null) {
+            return button == 0 ? press(x, y) : back();
+        }
+        if (button == 0 && press(x, y)) {
+            return true;
+        }
+        Quest node = nodeAt(x, y);
+        boolean canvas = x >= SIDEBAR && y >= TOP;
+        if (linking != null) {
+            if (node != null && button == 0) {
+                toggleDependency(node.id());
+                return true;
+            }
+            if (button == 1) {
+                linking = null;
+                return true;
+            }
+        }
+        if (button == 1 && editing) {
+            openMenu((int) x, (int) y, node);
+            return true;
+        }
+        if (canvas && (button == 0 || button == 2)) {
+            pressed = button == 0 && node != null ? node.id() : null;
+            panning = pressed == null;
+            dragX = 0;
+            dragY = 0;
+            return true;
+        }
+        return false;
+    }
+
+    @Override
+    public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
+        if (panning) {
+            panX += dx;
+            panY += dy;
+            return true;
+        }
+        if (pressed != null) {
+            dragX += dx;
+            dragY += dy;
+            return true;
+        }
+        return false;
+    }
+
+    @Override
+    public boolean mouseReleased(double x, double y, int button) {
+        panning = false;
+        String id = pressed;
+        pressed = null;
+        Quest quest = id == null ? null : ClientState.book.quests().get(id);
+        if (quest == null) {
+            return false;
+        }
+        if (Math.abs(dragX) < 4 && Math.abs(dragY) < 4) {
+            if (editing) {
+                editQuest(quest);
+            } else {
+                openQuest = id;
+                panelScroll = 0;
+            }
+        } else if (editing) {
+            Map<String, Object> data = Maps.copy(quest.data());
+            data.put("x", quest.x() + Math.round(dragX / GRID));
+            data.put("y", quest.y() + Math.round(dragY / GRID));
+            saveQuest(quest, quest.data(), data);
+        }
+        return true;
+    }
+
+    @Override
+    public boolean scroll(double x, double y, double amount) {
+        if (openQuest != null) {
+            panelScroll -= (int) (amount * 16);
+        } else if (x < SIDEBAR) {
+            sidebarScroll -= (int) (amount * 22);
+        } else {
+            panY += amount * 16;
+        }
+        return true;
+    }
+
+    @Override
+    public boolean back() {
+        if (menu != null) {
+            menu = null;
+        } else if (openQuest != null) {
+            openQuest = null;
+        } else if (linking != null) {
+            linking = null;
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    // Editing
+
+    /** Where the chapter list ends, above the team label if there is one. */
+    private int sidebarBottom() {
+        return height - (ClientState.team.isEmpty() ? 0 : 14);
+    }
+
+    private void openMenu(int x, int y, Quest node) {
+        Menu next = new Menu(x, y);
+        if (node != null) {
+            next.add(Component.translatable("milequests.edit.quest"), () -> editQuest(node))
+                    .add(Component.translatable("milequests.edit.view"), () -> openQuest = node.id())
+                    .add(Component.translatable("milequests.edit.link"), () -> linking = node.id())
+                    .add(Component.translatable("milequests.edit.deleteQuest"),
+                            () -> confirm(x, y, () -> ClientState.send("deleteQuest", "id", node.id())));
+        } else if (x < SIDEBAR) {
+            int index = (y - TOP + sidebarScroll) / 22;
+            List<Chapter> chapters = List.copyOf(ClientState.book.chapters().values());
+            if (y < TOP || y >= sidebarBottom() || index >= chapters.size()) {
+                return;
+            }
+            Chapter chapter = chapters.get(index);
+            next.add(Component.translatable("milequests.edit.chapter"), () -> editChapter(chapter))
+                    .add(Component.translatable("milequests.edit.deleteChapter"),
+                            () -> confirm(x, y, () -> ClientState.send("deleteChapter", "id", chapter.id())));
+        } else if (chapter() != null) {
+            int gridX = (int) Math.round((x - panX) / GRID);
+            int gridY = (int) Math.round((y - panY) / GRID);
+            next.add(Component.translatable("milequests.edit.newQuest"), () -> newQuest(gridX, gridY));
+        } else {
+            return;
+        }
+        menu = next;
+    }
+
+    private void confirm(int x, int y, Runnable action) {
+        menu = new Menu(x, y)
+                .add(Component.translatable("milequests.edit.confirmDelete"), action)
+                .add(Component.translatable("milequests.edit.cancel"), () -> {
+                });
+    }
+
+    private void toggleDependency(String dependency) {
+        Quest quest = ClientState.book.quests().get(linking);
+        linking = null;
+        if (quest == null || quest.id().equals(dependency)) {
+            return;
+        }
+        List<String> dependencies = quest.dependencies();
+        if (!dependencies.remove(dependency)) {
+            dependencies.add(dependency);
+        }
+        Map<String, Object> data = Maps.copy(quest.data());
+        data.put("dependencies", dependencies);
+        saveQuest(quest, quest.data(), data);
+    }
+
+    private static void saveQuest(Quest quest, Map<String, Object> base, Map<String, Object> data) {
+        ClientState.send("saveQuest", "chapter", quest.chapter(), "id", quest.id(), "base", base, "data", data);
+    }
+
+    private void newQuest(int x, int y) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("title", "");
+        data.put("x", (long) x);
+        data.put("y", (long) y);
+        data.put("tasks", new ArrayList<>(List.of(EntryType.TASKS.get("checkbox").create())));
+        editQuest(new Quest(Ids.random(), chapter().id(), data));
+    }
+
+    private void editQuest(Quest quest) {
+        Map<String, Object> base = ClientState.book.quests().containsKey(quest.id()) ? quest.data() : null;
+        List<EntryType.Field> fields = List.of(
+                new EntryType.Field("title", EntryType.Kind.TEXT, ""),
+                new EntryType.Field("subtitle", EntryType.Kind.TEXT, ""),
+                new EntryType.Field("icon", EntryType.Kind.ITEM, ""),
+                new EntryType.Field("description", EntryType.Kind.LINES, null),
+                new EntryType.Field("tasks", EntryType.Kind.TASKS, null),
+                new EntryType.Field("rewards", EntryType.Kind.QUEST_REWARDS, null));
+        ClientState.show(new FormView(this, Component.translatable("milequests.edit.quest"), fields,
+                Maps.copy(quest.data()), data -> saveQuest(quest, base, data)));
+    }
+
+    private void editChapter(Chapter chapter) {
+        String id = chapter == null ? Ids.random() : chapter.id();
+        Map<String, Object> initial = chapter == null ? new LinkedHashMap<>() : Maps.copy(chapter.data());
+        if (chapter == null) {
+            initial.put("order", (long) ClientState.book.chapters().size());
+        }
+        List<EntryType.Field> fields = List.of(
+                new EntryType.Field("title", EntryType.Kind.TEXT, ""),
+                new EntryType.Field("icon", EntryType.Kind.ITEM, ""),
+                new EntryType.Field("order", EntryType.Kind.NUMBER, 0L));
+        ClientState.show(new FormView(this, Component.translatable("milequests.edit.chapter"), fields, initial,
+                data -> {
+                    select(id);
+                    ClientState.send("saveChapter", "id", id,
+                            "base", chapter == null ? null : chapter.data(), "data", data);
+                }));
+    }
+}

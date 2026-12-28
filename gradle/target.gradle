@@ -31,3 +31,21 @@ tasks.named('processResources', ProcessResources) {
         expand props
     }
 }
+
+tasks.named('jar', Jar) {
+    from rootProject.file('LICENSE')
+}
+
+// Unit tests cover the parts that do not need the game: quest files and progression.
+sourceSets.test.java.srcDir rootProject.file('common/src/test/java')
+
+dependencies {
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    testImplementation 'com.electronwill.night-config:toml:3.6.4'
+    testImplementation 'com.google.code.gson:gson:2.10.1'
+}
+
+tasks.named('test', Test) {
+    useJUnitPlatform()
+}
