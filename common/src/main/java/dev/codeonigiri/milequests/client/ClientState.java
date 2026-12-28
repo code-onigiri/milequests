@@ -71,7 +71,11 @@ public final class ClientState {
         canEdit = Maps.bool(message, "canEdit");
     }
 
-    public static void open() {
+    public static void requestOpen() {
+        send("open");
+    }
+
+    private static void open() {
         if (questView == null) {
             questView = new QuestView();
         }
