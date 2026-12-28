@@ -24,6 +24,7 @@ public final class FtbQuestsImporter {
     private final Map<String, Map<String, Object>> tables = new LinkedHashMap<>();
     private final Map<String, Object> lang = new HashMap<>();
     private final Set<String> missingTranslations = new HashSet<>();
+    private Map<String, Object> teamByType = Map.of();
 
     private FtbQuestsImporter() {
     }
@@ -39,6 +40,7 @@ public final class FtbQuestsImporter {
         }
         loadLanguage(source);
         Map<String, Object> defaults = optional(source.resolve("data.snbt"));
+        teamByType = map(defaults.get("default_reward_team_by_type"));
         Map<String, Integer> groups = new HashMap<>();
         for (Map<String, Object> group : Maps.maps(optional(source.resolve("chapter_groups.snbt")), "chapter_groups")) {
             groups.put(ref(group.get("id")), groups.size() + 1);
@@ -77,7 +79,8 @@ public final class FtbQuestsImporter {
             return;
         }
         book.ignored(context, source, "images", "quest_links", "progression_mode");
-        boolean consume = flag(source, "default_consume_items", flag(defaults, "default_consume_items", false));
+        boolean consume = flag(source, "consume_items",
+                flag(source, "default_consume_items", flag(defaults, "default_consume_items", false)));
         boolean team = flag(source, "default_reward_team", flag(defaults, "default_reward_team", false));
         boolean matchNbt = flag(source, "default_match_nbt", flag(defaults, "default_match_nbt", false));
         int next = 0;
@@ -163,6 +166,12 @@ public final class FtbQuestsImporter {
 
     private Map<String, Object> target(Map<String, Object> source, String context, String type, String key) {
         String value = Maps.str(source, key);
+        if (type.equals("kill")) {
+            String tag = Maps.str(source, "entityTypeTag");
+            if (!tag.isBlank()) {
+                value = tag.startsWith("#") ? tag : "#" + tag;
+            }
+        }
         if (value.isBlank()) {
             book.warn(context, "missing " + key + "; skipped");
             return null;
@@ -224,7 +233,8 @@ public final class FtbQuestsImporter {
                 if (!flag(source, "elevate_perms", false)) {
                     book.warn(context, "command runs at milequests reward permission level 2");
                 }
-                yield fields("type", "command", "command", command.replaceAll("(?<!\\S)@p(?![\\w\\[])", "{player}"));
+                yield fields("type", "command", "command",
+                        command.replace("{p}", "{player}").replaceAll("(?<!\\S)@p(?![\\w\\[])", "{player}"));
             }
             case "random", "loot", "choice" -> {
                 if (nested) {
@@ -241,7 +251,8 @@ public final class FtbQuestsImporter {
         if (entry != null) {
             decorate(entry, source, "reward", context);
             if (!nested) {
-                entry.put("team", flag(source, "team_reward", team));
+                boolean defaultTeam = flag(teamByType, "ftbquests:" + type, team);
+                entry.put("team", flag(source, "team_reward", defaultTeam));
             } else {
                 book.ignored(context, source, "team_reward");
             }

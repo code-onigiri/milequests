@@ -125,17 +125,40 @@ final class ImportBook {
             graph.quests().put(id, new Quest(id, chapterIds.get(quest.chapter()), quest.data()));
         }
 
-        for (var entry : chapters.entrySet()) {
-            Path path = directory.resolve(chapterIds.get(entry.getKey()));
-            Files.createDirectories(directory);
-            Files.createDirectory(path);
-            QuestStore.writeAtomically(path.resolve("chapter.toml"), Toml.write(entry.getValue().data()));
-        }
-        for (Quest quest : graph.quests().values()) {
-            Path path = directory.resolve(quest.chapter()).resolve(quest.id() + ".toml");
-            QuestStore.writeAtomically(path, Toml.write(quest.data()));
+        List<Path> created = new ArrayList<>();
+        try {
+            if (!chapters.isEmpty() && !Files.isDirectory(directory)) {
+                Files.createDirectories(root);
+                Files.createDirectory(directory);
+                created.add(directory);
+            }
+            for (var entry : chapters.entrySet()) {
+                Path path = directory.resolve(chapterIds.get(entry.getKey()));
+                Files.createDirectory(path);
+                created.add(path);
+                write(path.resolve("chapter.toml"), entry.getValue().data(), created);
+            }
+            for (Quest quest : graph.quests().values()) {
+                Path path = directory.resolve(quest.chapter()).resolve(quest.id() + ".toml");
+                write(path, quest.data(), created);
+            }
+        } catch (IOException | RuntimeException e) {
+            for (int i = created.size() - 1; i >= 0; i--) {
+                try {
+                    Files.deleteIfExists(created.get(i));
+                } catch (IOException | RuntimeException cleanupFailure) {
+                    e.addSuppressed(cleanupFailure);
+                }
+            }
+            throw e;
         }
         return new ImportResult(chapters.size(), quests.size(), List.copyOf(warnings));
+    }
+
+    private static void write(Path file, Map<String, Object> data, List<Path> created) throws IOException {
+        created.add(file.resolveSibling(file.getFileName() + ".tmp"));
+        QuestStore.writeAtomically(file, Toml.write(data));
+        created.add(file);
     }
 
     private Map<String, String> ids(Set<String> refs, Set<String> used, String kind) {

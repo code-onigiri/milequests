@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.nio.charset.CharacterCodingException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -167,6 +168,78 @@ class ImporterTest {
         result.writeReport(root);
         assertTrue(Files.readString(root.resolve(ImportResult.REPORT)).contains("Imported 1 chapters and 2 quests"));
         assertTrue(Files.readString(root.resolve(ImportResult.REPORT)).contains("unsupported reward type"));
+    }
+
+    @Test
+    void honorsFtbChapterAndRewardTypeDefaultsAndConvertsKillTagsAndPlayerPlaceholders() throws IOException {
+        Path root = temporary.resolve("milequests");
+        Path source = temporary.resolve("ftbquests");
+        write(source.resolve("data.snbt"), """
+                {
+                    default_consume_items: true
+                    default_reward_team: true
+                    default_reward_team_by_type: {"ftbquests:item": false, "ftbquests:xp_levels": false}
+                }
+                """);
+        write(source.resolve("chapters/override.snbt"), """
+                {
+                    id:"a", consume_items:"false"
+                    quests:[{
+                        id:"b"
+                        tasks:[
+                            {type:"item", item:"minecraft:bread"}
+                            {type:"item", item:"minecraft:carrot", consume_items:"true"}
+                            {type:"kill", entity:"minecraft:zombie", entityTypeTag:"minecraft:undead", value:4}
+                            {type:"kill", entityTypeTag:"#minecraft:raiders"}
+                            {type:"kill", entity:"minecraft:creeper", entityTypeTag:""}
+                        ]
+                        rewards:[
+                            {item:"minecraft:bread"}
+                            {item:"minecraft:carrot", team_reward:"true"}
+                            {type:"xp", xp:5}
+                            {type:"xp_levels", xp_levels:1}
+                            {type:"command", command:"say {p} @p @p[distance=..2]", elevate_perms:true}
+                        ]
+                    }]
+                }
+                """);
+        write(source.resolve("chapters/inherit.snbt"), """
+                {id:"c", consume_items:"default", quests:[{id:"d", tasks:[{type:"item", item:"minecraft:bread"}]}]}
+                """);
+        FtbQuestsImporter.importFrom(source, root);
+        QuestBook book = load(root);
+        Quest quest = book.quests().get("ftb-b");
+        assertEquals(false, quest.tasks().get(0).get("consume"));
+        assertEquals(true, quest.tasks().get(1).get("consume"));
+        assertEquals(true, book.quests().get("ftb-d").tasks().get(0).get("consume"));
+        assertEquals("#minecraft:undead", quest.tasks().get(2).get("entity"));
+        assertEquals(4L, quest.tasks().get(2).get("count"));
+        assertEquals("#minecraft:raiders", quest.tasks().get(3).get("entity"));
+        assertEquals("minecraft:creeper", quest.tasks().get(4).get("entity"));
+        assertEquals(List.of(false, true, true, false, true),
+                quest.rewards().stream().map(reward -> reward.get("team")).toList());
+        assertEquals("say {player} {player} @p[distance=..2]", quest.rewards().get(4).get("command"));
+    }
+
+    @Test
+    void rollsBackChaptersAndQuestsWhenAWriteFails() throws IOException {
+        Path root = temporary.resolve("milequests");
+        Path source = temporary.resolve("ftbquests");
+        Path existing = root.resolve("chapters/ftb-one/chapter.toml");
+        write(existing, "title = \"Existing chapter\"\n");
+        write(source.resolve("chapters/a.snbt"), """
+                {id:"one", quests:[{id:"first", title:"Would have been written"}]}
+                """);
+        write(source.resolve("chapters/b.snbt"), """
+                {id:"two", quests:[{id:"second", title:"\\ud800"}]}
+                """);
+
+        assertThrows(CharacterCodingException.class, () -> FtbQuestsImporter.importFrom(source, root));
+        assertEquals("title = \"Existing chapter\"\n", Files.readString(existing));
+        try (var paths = Files.walk(root)) {
+            assertEquals(List.of("chapters", "chapters/ftb-one", "chapters/ftb-one/chapter.toml"),
+                    paths.skip(1).map(root::relativize).map(Path::toString).sorted().toList());
+        }
     }
 
     @Test
