@@ -179,6 +179,18 @@ class QuestStoreTest {
     }
 
     @Test
+    void messagesOverTheLimitAreDroppedEvenWhenTheyCompressWell() {
+        Messages.Decoder decoder = new Messages.Decoder();
+        AtomicReference<Map<String, Object>> received = new AtomicReference<>();
+        Messages.encode(Messages.of("check", "quest", "a".repeat(100_000)))
+                .forEach(chunk -> decoder.accept(chunk, 4096, received::set));
+        assertEquals(null, received.get());
+        Messages.encode(Messages.of("check", "quest", "a"))
+                .forEach(chunk -> decoder.accept(chunk, 4096, received::set));
+        assertEquals("a", received.get().get("quest"));
+    }
+
+    @Test
     void bookSurvivesTheWireInChunks() {
         QuestStore store = new QuestStore(root);
         store.saveChapter("start", Map.of("title", "Start"));

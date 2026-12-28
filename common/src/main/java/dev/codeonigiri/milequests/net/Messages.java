@@ -26,7 +26,7 @@ import java.util.zip.GZIPOutputStream;
 public final class Messages {
     /** Below vanilla's limit for client to server payloads. */
     private static final int CHUNK = 30_000;
-    private static final int MAX_SIZE = 8 * 1024 * 1024;
+    public static final int MAX_SIZE = 8 * 1024 * 1024;
     private static final Gson GSON = new GsonBuilder()
             .setObjectToNumberStrategy(ToNumberPolicy.LONG_OR_DOUBLE)
             .disableHtmlEscaping()
@@ -56,7 +56,12 @@ public final class Messages {
         private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
 
         public void accept(byte[] chunk, Consumer<Map<String, Object>> receiver) {
-            if (chunk.length == 0 || buffer.size() + chunk.length > MAX_SIZE) {
+            accept(chunk, MAX_SIZE, receiver);
+        }
+
+        /** Drops messages larger than {@code limit}, compressed or not. */
+        public void accept(byte[] chunk, int limit, Consumer<Map<String, Object>> receiver) {
+            if (chunk.length == 0 || buffer.size() + chunk.length - 1 > limit) {
                 buffer.reset();
                 return;
             }
@@ -67,7 +72,10 @@ public final class Messages {
             byte[] data = buffer.toByteArray();
             buffer.reset();
             try (InputStream zip = new GZIPInputStream(new ByteArrayInputStream(data))) {
-                byte[] json = zip.readNBytes(MAX_SIZE);
+                byte[] json = zip.readNBytes(limit + 1);
+                if (json.length > limit) {
+                    return;
+                }
                 Map<String, Object> message = GSON.fromJson(new String(json, StandardCharsets.UTF_8),
                         new TypeToken<Map<String, Object>>() {
                         }.getType());

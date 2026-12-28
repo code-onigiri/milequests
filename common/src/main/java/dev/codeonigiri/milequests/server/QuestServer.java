@@ -287,7 +287,9 @@ public final class QuestServer {
     // Client requests
 
     public void receive(ServerPlayer player, byte[] chunk) {
-        decoders.computeIfAbsent(player.getStringUUID(), key -> new Messages.Decoder()).accept(chunk, message -> {
+        // Only editors send anything bigger than a quest and entry id.
+        int limit = canEdit(player) ? Messages.MAX_SIZE : 4096;
+        decoders.computeIfAbsent(player.getStringUUID(), key -> new Messages.Decoder()).accept(chunk, limit, message -> {
             try {
                 handle(player, message);
             } catch (IllegalArgumentException | UncheckedIOException e) {
