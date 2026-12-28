@@ -1,0 +1,149 @@
+package dev.codeonigiri.milequests;
+
+import dev.codeonigiri.milequests.data.EntryType;
+import dev.codeonigiri.milequests.data.QuestBook;
+import dev.codeonigiri.milequests.data.QuestStore;
+import dev.codeonigiri.milequests.data.Toml;
+import dev.codeonigiri.milequests.net.Messages;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class QuestStoreTest {
+    private static final String QUEST = """
+            title = "Wood \\"first\\""
+            x = 1
+            y = -2
+            dependencies = [
+                "a",
+            ]
+            description = [
+                "line one",
+                "日本語",
+            ]
+            custom_key = "kept"
+
+            [[rewards]]
+            id = "r1"
+            type = "choice"
+
+            [[rewards.entries]]
+            type = "xp"
+            amount = 5
+
+            [[tasks]]
+            id = "t1"
+            type = "item"
+            consume = true
+            count = 4
+            item = "minecraft:oak_log"
+            """;
+
+    @TempDir
+    Path root;
+
+    @Test
+    void writingIsCanonicalAndKeepsUnknownKeys() {
+        Map<String, Object> parsed = Toml.parse(QUEST);
+        String written = Toml.write(parsed);
+        assertEquals(parsed, Toml.parse(written));
+        assertEquals(written, Toml.write(Toml.parse(written)));
+        assertTrue(written.startsWith("title = \"Wood \\\"first\\\"\"\nx = 1\ny = -2\ndependencies = [\n    \"a\",\n]\n"));
+        assertTrue(written.contains("custom_key = \"kept\""));
+        assertTrue(written.contains("[[rewards.entries]]"));
+    }
+
+    @Test
+    void newEntriesLeaveOutEmptyDefaults() {
+        assertEquals(List.of("id", "type"), List.copyOf(EntryType.TASKS.get("checkbox").create().keySet()));
+        assertFalse(EntryType.REWARDS.get("item").create().containsKey("team"));
+    }
+
+    @Test
+    void savesOneFilePerQuestAndReloadsExternalChanges() throws IOException {
+        QuestStore store = new QuestStore(root);
+        store.saveChapter("start", Map.of("title", "Start", "order", 1L));
+        store.saveQuest("start", "a", Map.of("title", "A"));
+        store.saveQuest("start", "b", Map.of("title", "B", "dependencies", List.of("a")));
+        Path a = root.resolve("chapters/start/a.toml");
+        assertTrue(Files.exists(root.resolve("chapters/start/chapter.toml")));
+        assertEquals("title = \"A\"\n", Files.readString(a));
+        assertFalse(store.reloadIfChanged());
+
+        Files.writeString(a, "title = \"Changed outside\"\n");
+        assertTrue(store.reloadIfChanged());
+        assertEquals("Changed outside", store.book().quests().get("a").title());
+    }
+
+    @Test
+    void brokenFileKeepsLastGoodVersionAndIsNotOverwritten() throws IOException {
+        QuestStore store = new QuestStore(root);
+        store.saveChapter("start", Map.of());
+        store.saveQuest("start", "a", Map.of("title", "A"));
+        Path a = root.resolve("chapters/start/a.toml");
+        String conflicted = "<<<<<<< HEAD\ntitle = \"x\"\n=======\n";
+        Files.writeString(a, conflicted);
+        store.reload();
+        assertEquals("A", store.book().quests().get("a").title());
+        assertEquals(1, store.errors().size());
+        assertThrows(IllegalArgumentException.class, () -> store.saveQuest("start", "a", Map.of()));
+        assertEquals(conflicted, Files.readString(a));
+    }
+
+    @Test
+    void rejectsPathsCyclesAndUnknownChapters() {
+        QuestStore store = new QuestStore(root);
+        store.saveChapter("start", Map.of());
+        store.saveQuest("start", "a", Map.of());
+        store.saveQuest("start", "b", Map.of("dependencies", List.of("a")));
+        assertThrows(IllegalArgumentException.class, () -> store.saveQuest("start", "../x", Map.of()));
+        assertThrows(IllegalArgumentException.class, () -> store.saveChapter("..", Map.of()));
+        assertThrows(IllegalArgumentException.class, () -> store.saveQuest("start", "chapter", Map.of()));
+        assertThrows(IllegalArgumentException.class, () -> store.saveQuest("missing", "c", Map.of()));
+        assertThrows(IllegalArgumentException.class,
+                () -> store.saveQuest("start", "a", Map.of("dependencies", List.of("b"))));
+    }
+
+    @Test
+    void deletingRemovesReferences() {
+        QuestStore store = new QuestStore(root);
+        store.saveChapter("one", Map.of());
+        store.saveChapter("two", Map.of());
+        store.saveQuest("one", "a", Map.of());
+        store.saveQuest("two", "b", Map.of("dependencies", List.of("a")));
+        store.deleteChapter("one");
+        assertEquals(List.of("two"), List.copyOf(store.book().chapters().keySet()));
+        assertEquals(List.of(), store.book().quests().get("b").dependencies());
+    }
+
+    @Test
+    void bookSurvivesTheWireInChunks() {
+        QuestStore store = new QuestStore(root);
+        store.saveChapter("start", Map.of("title", "Start"));
+        StringBuilder noise = new StringBuilder();
+        java.util.Random random = new java.util.Random(1);
+        for (int i = 0; i < 100_000; i++) {
+            noise.append((char) ('!' + random.nextInt(90)));
+        }
+        store.saveQuest("start", "a", Map.of("x", 3L, "subtitle", noise.toString()));
+        List<byte[]> chunks = Messages.encode(store.book().toMap());
+        assertTrue(chunks.size() > 1);
+        AtomicReference<Map<String, Object>> received = new AtomicReference<>();
+        Messages.Decoder decoder = new Messages.Decoder();
+        chunks.forEach(chunk -> decoder.accept(chunk, received::set));
+        QuestBook book = QuestBook.fromMap(received.get());
+        assertEquals(3, book.quests().get("a").x());
+        assertEquals(noise.toString(), book.quests().get("a").data().get("subtitle"));
+    }
+}

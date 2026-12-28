@@ -1,0 +1,83 @@
+package dev.codeonigiri.milequests;
+
+import dev.codeonigiri.milequests.data.Chapter;
+import dev.codeonigiri.milequests.data.Quest;
+import dev.codeonigiri.milequests.data.QuestBook;
+import dev.codeonigiri.milequests.progress.Progress;
+import dev.codeonigiri.milequests.progress.ProgressData;
+import dev.codeonigiri.milequests.progress.QuestEngine;
+import org.junit.jupiter.api.Test;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ProgressTest {
+    private final Map<String, Object> kills = Map.of("id", "k", "type", "kill", "count", 2L);
+    private final Map<String, Object> reward = Map.of("id", "r", "type", "xp", "team", true);
+    private final Quest first = Quest.of("a", "c", Map.of("tasks", List.of(kills), "rewards", List.of(reward)));
+    private final Quest second = Quest.of("b", "c", Map.of("dependencies", List.of("a"),
+            "tasks", List.of(Map.of("type", "checkbox"))));
+
+    private QuestBook book() {
+        Chapter chapter = new Chapter("c", Map.of());
+        chapter.quests().put("a", first);
+        chapter.quests().put("b", second);
+        return new QuestBook(List.of(chapter));
+    }
+
+    @Test
+    void dependenciesLockUntilTasksComplete() {
+        QuestBook book = book();
+        Progress progress = new Progress();
+        assertFalse(QuestEngine.isActive(progress, second));
+        assertTrue(QuestEngine.raise(progress, first, kills, 1));
+        assertFalse(QuestEngine.raise(progress, first, kills, 0));
+        assertEquals(List.of(), QuestEngine.complete(book, progress));
+        QuestEngine.raise(progress, first, kills, 99);
+        assertEquals(2, QuestEngine.value(progress, first, kills));
+        assertEquals(List.of(first), QuestEngine.complete(book, progress));
+        assertTrue(QuestEngine.isActive(progress, second));
+        assertEquals("t0", second.tasks().get(0).get("id"));
+    }
+
+    @Test
+    void teamRewardIsClaimedOnce() {
+        Progress progress = new Progress();
+        Set<String> claimed = new HashSet<>();
+        assertFalse(QuestEngine.canClaim(progress, claimed, first, reward));
+        progress.completed.add("a");
+        assertTrue(QuestEngine.canClaim(progress, claimed, first, reward));
+        progress.teamClaimed.add("a/r");
+        assertFalse(QuestEngine.canClaim(progress, claimed, first, reward));
+    }
+
+    @Test
+    void teamsShareProgressAndMembersKeepItOnLeaving() {
+        ProgressData data = new ProgressData();
+        data.progressOf("alice").completed.add("a");
+        data.progressOf("bob").tasks.put("b/t0", 1L);
+        data.create("red", "alice", "Alice");
+        assertThrows(IllegalStateException.class, () -> data.join("red", "bob", "Bob"));
+        data.invite("alice", "bob");
+        data.join("red", "bob", "Bob");
+        assertTrue(data.progressOf("bob") == data.progressOf("alice"));
+        assertTrue(data.progressOf("bob").completed.contains("a"));
+        assertEquals(1L, data.progressOf("alice").tasks.get("b/t0"));
+
+        data.leave("bob");
+        assertTrue(data.progressOf("bob").completed.contains("a"));
+        data.progressOf("alice").completed.add("later");
+        assertFalse(data.progressOf("bob").completed.contains("later"));
+        data.leave("alice");
+        assertNull(data.teamOf("alice"));
+        assertTrue(data.teams.isEmpty());
+    }
+}
