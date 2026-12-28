@@ -10,6 +10,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 
 /**
@@ -142,15 +143,8 @@ public final class QuestStore {
         if (quest == null) {
             return;
         }
-        for (Quest other : List.copyOf(book.quests().values())) {
-            List<String> dependencies = other.dependencies();
-            if (dependencies.remove(id)) {
-                Map<String, Object> data = Maps.copy(other.data());
-                data.put("dependencies", dependencies);
-                saveQuest(other.chapter(), other.id(), data);
-            }
-        }
-        delete(chapters.resolve(quest.chapter()).resolve(id + ".toml"));
+        unlink(Set.of(id));
+        delete(file(quest));
         reload();
     }
 
@@ -159,13 +153,34 @@ public final class QuestStore {
         if (chapter == null) {
             return;
         }
-        List.copyOf(chapter.quests().keySet()).forEach(this::deleteQuest);
+        unlink(chapter.quests().keySet());
+        chapter.quests().values().forEach(quest -> delete(file(quest)));
         Path dir = chapters.resolve(id);
         delete(dir.resolve(CHAPTER_FILE));
         if (list(dir).isEmpty()) {
             delete(dir);
         }
         reload();
+    }
+
+    /** Removes {@code removed} from the other quests' dependencies, or changes nothing if one cannot be saved. */
+    private void unlink(Set<String> removed) {
+        List<Quest> dependents = book.quests().values().stream()
+                .filter(quest -> !removed.contains(quest.id())
+                        && quest.dependencies().stream().anyMatch(removed::contains))
+                .toList();
+        dependents.forEach(quest -> requireReadable(file(quest)));
+        for (Quest quest : dependents) {
+            List<String> dependencies = quest.dependencies();
+            dependencies.removeAll(removed);
+            Map<String, Object> data = Maps.copy(quest.data());
+            data.put("dependencies", dependencies);
+            write(file(quest), Toml.write(data));
+        }
+    }
+
+    private Path file(Quest quest) {
+        return chapters.resolve(quest.chapter()).resolve(quest.id() + ".toml");
     }
 
     private static void requireValid(String id) {

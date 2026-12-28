@@ -140,6 +140,23 @@ class QuestStoreTest {
     }
 
     @Test
+    void deletionThatCannotUnlinkEveryDependentChangesNothing() throws IOException {
+        QuestStore store = new QuestStore(root);
+        store.saveChapter("start", Map.of());
+        store.saveQuest("start", "a", Map.of());
+        store.saveQuest("start", "b", Map.of("dependencies", List.of("a")));
+        store.saveQuest("start", "c", Map.of("dependencies", List.of("a")));
+        Path b = root.resolve("chapters/start/b.toml");
+        String before = Files.readString(b);
+        Files.writeString(root.resolve("chapters/start/c.toml"), "<<<<<<< HEAD\n");
+        store.reload();
+
+        assertThrows(IllegalArgumentException.class, () -> store.deleteQuest("a"));
+        assertEquals(before, Files.readString(b));
+        assertTrue(Files.exists(root.resolve("chapters/start/a.toml")));
+    }
+
+    @Test
     void bookSurvivesTheWireInChunks() {
         QuestStore store = new QuestStore(root);
         store.saveChapter("start", Map.of("title", "Start"));
