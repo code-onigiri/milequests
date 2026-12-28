@@ -1,13 +1,19 @@
 package dev.codeonigiri.milequests.data;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * A quest, stored exactly as its file describes it. Keys this version does not know are kept, so
  * later features and importers can add their own without this version dropping them on save.
  */
 public record Quest(String id, String chapter, Map<String, Object> data) {
+    /** The entry fields that say what it is, as opposed to how much of it. */
+    private static final List<String> IDENTITY = List.of(
+            "type", "item", "consume", "entity", "stat", "dimension", "x", "y", "z", "command");
+
     public static Quest of(String id, String chapter, Map<String, Object> source) {
         Map<String, Object> data = Maps.copy(source);
         data.remove("id");
@@ -21,9 +27,18 @@ public record Quest(String id, String chapter, Map<String, Object> data) {
             return;
         }
         List<Map<String, Object>> entries = Maps.maps(data, key);
-        for (int i = 0; i < entries.size(); i++) {
-            if (Maps.str(entries.get(i), "id").isEmpty()) {
-                entries.get(i).put("id", prefix + i);
+        Set<String> used = new HashSet<>();
+        entries.forEach(entry -> used.add(Maps.str(entry, "id")));
+        for (Map<String, Object> entry : entries) {
+            if (Maps.str(entry, "id").isEmpty()) {
+                // From what the entry is, not where it is, so that reordering a file keeps progress.
+                String base = prefix + Integer.toHexString(
+                        IDENTITY.stream().map(entry::get).toList().toString().hashCode());
+                String id = base;
+                for (int n = 2; !used.add(id); n++) {
+                    id = base + "-" + n;
+                }
+                entry.put("id", id);
             }
         }
         data.put(key, entries);

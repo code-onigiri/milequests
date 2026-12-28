@@ -15,6 +15,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -45,7 +46,17 @@ class ProgressTest {
         assertEquals(2, QuestEngine.value(progress, first, kills));
         assertEquals(List.of(first), QuestEngine.complete(book, progress));
         assertTrue(QuestEngine.isActive(progress, second));
-        assertEquals("t0", second.tasks().get(0).get("id"));
+    }
+
+    @Test
+    void generatedEntryIdsFollowTheEntryWhenReordered() {
+        Map<String, Object> oak = Map.of("type", "item", "item", "minecraft:oak_log", "count", 1L);
+        Map<String, Object> stone = Map.of("type", "item", "item", "minecraft:stone");
+        List<Map<String, Object>> before = Quest.of("q", "c", Map.of("tasks", List.of(oak, stone))).tasks();
+        List<Map<String, Object>> after = Quest.of("q", "c", Map.of("tasks", List.of(stone, oak, oak))).tasks();
+        assertEquals(before.get(0).get("id"), after.get(1).get("id"));
+        assertEquals(before.get(1).get("id"), after.get(0).get("id"));
+        assertNotEquals(after.get(1).get("id"), after.get(2).get("id"));
     }
 
     @Test
