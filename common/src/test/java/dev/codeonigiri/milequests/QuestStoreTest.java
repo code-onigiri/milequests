@@ -157,6 +157,28 @@ class QuestStoreTest {
     }
 
     @Test
+    void savingFromAStaleFormIsRejected() throws IOException {
+        QuestStore store = new QuestStore(root);
+        store.saveChapter("start", Map.of("title", "Start", "order", 1L));
+        store.saveQuest("start", "a", Map.of("title", "A", "x", 2L, "tasks", List.of(Map.of("type", "checkbox"))));
+        AtomicReference<Map<String, Object>> received = new AtomicReference<>();
+        Messages.Decoder decoder = new Messages.Decoder();
+        Messages.encode(store.book().toMap()).forEach(chunk -> decoder.accept(chunk, received::set));
+        QuestBook opened = QuestBook.fromMap(received.get());
+        store.requireQuestUnchanged("a", opened.quests().get("a").data());
+        store.requireChapterUnchanged("start", opened.chapters().get("start").data());
+        store.requireQuestUnchanged("new", null);
+
+        Files.writeString(root.resolve("chapters/start/a.toml"), "title = \"Newer\"\n");
+        store.reload();
+        assertThrows(IllegalArgumentException.class,
+                () -> store.requireQuestUnchanged("a", opened.quests().get("a").data()));
+        store.deleteQuest("a");
+        assertThrows(IllegalArgumentException.class,
+                () -> store.requireQuestUnchanged("a", opened.quests().get("a").data()));
+    }
+
+    @Test
     void bookSurvivesTheWireInChunks() {
         QuestStore store = new QuestStore(root);
         store.saveChapter("start", Map.of("title", "Start"));

@@ -498,7 +498,7 @@ final class QuestView extends View {
             Map<String, Object> data = Maps.copy(quest.data());
             data.put("x", quest.x() + Math.round(dragX / GRID));
             data.put("y", quest.y() + Math.round(dragY / GRID));
-            saveQuest(quest, data);
+            saveQuest(quest, quest.data(), data);
         }
         return true;
     }
@@ -576,11 +576,11 @@ final class QuestView extends View {
         }
         Map<String, Object> data = Maps.copy(quest.data());
         data.put("dependencies", dependencies);
-        saveQuest(quest, data);
+        saveQuest(quest, quest.data(), data);
     }
 
-    private static void saveQuest(Quest quest, Map<String, Object> data) {
-        ClientState.send("saveQuest", "chapter", quest.chapter(), "id", quest.id(), "data", data);
+    private static void saveQuest(Quest quest, Map<String, Object> base, Map<String, Object> data) {
+        ClientState.send("saveQuest", "chapter", quest.chapter(), "id", quest.id(), "base", base, "data", data);
     }
 
     private void newQuest(int x, int y) {
@@ -593,6 +593,7 @@ final class QuestView extends View {
     }
 
     private void editQuest(Quest quest) {
+        Map<String, Object> base = ClientState.book.quests().containsKey(quest.id()) ? quest.data() : null;
         List<EntryType.Field> fields = List.of(
                 new EntryType.Field("title", EntryType.Kind.TEXT, ""),
                 new EntryType.Field("subtitle", EntryType.Kind.TEXT, ""),
@@ -601,7 +602,7 @@ final class QuestView extends View {
                 new EntryType.Field("tasks", EntryType.Kind.TASKS, null),
                 new EntryType.Field("rewards", EntryType.Kind.QUEST_REWARDS, null));
         ClientState.show(new FormView(this, Component.translatable("milequests.edit.quest"), fields,
-                Maps.copy(quest.data()), data -> saveQuest(quest, data)));
+                Maps.copy(quest.data()), data -> saveQuest(quest, base, data)));
     }
 
     private void editChapter(Chapter chapter) {
@@ -617,7 +618,8 @@ final class QuestView extends View {
         ClientState.show(new FormView(this, Component.translatable("milequests.edit.chapter"), fields, initial,
                 data -> {
                     select(id);
-                    ClientState.send("saveChapter", "id", id, "data", data);
+                    ClientState.send("saveChapter", "id", id,
+                            "base", chapter == null ? null : chapter.data(), "data", data);
                 }));
     }
 }

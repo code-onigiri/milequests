@@ -10,6 +10,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -110,10 +111,7 @@ public final class QuestStore {
         requireValid(id);
         Path file = chapters.resolve(id).resolve(CHAPTER_FILE);
         requireReadable(file);
-        Map<String, Object> copy = Maps.copy(data);
-        copy.remove("id");
-        copy.remove("quests");
-        write(file, Toml.write(copy));
+        write(file, Toml.write(editable(data)));
         reload();
     }
 
@@ -136,6 +134,32 @@ public final class QuestStore {
         copy.remove("id");
         write(file, Toml.write(copy));
         reload();
+    }
+
+    /** Rejects a save made from a form that no longer matches the quest; {@code base} is null for a new one. */
+    public void requireQuestUnchanged(String id, Object base) {
+        Quest quest = book.quests().get(id);
+        Object opened = base instanceof Map<?, ?> map ? Quest.of(id, "", Maps.copy(map)).data() : null;
+        requireSame(quest == null ? null : quest.data(), opened);
+    }
+
+    public void requireChapterUnchanged(String id, Object base) {
+        Chapter chapter = book.chapters().get(id);
+        requireSame(chapter == null ? null : editable(chapter.data()),
+                base instanceof Map<?, ?> map ? editable(map) : null);
+    }
+
+    private static void requireSame(Object current, Object opened) {
+        if (!Objects.equals(current, opened)) {
+            throw new IllegalArgumentException("Changed since you opened it, so nothing was saved. Open it again.");
+        }
+    }
+
+    private static Map<String, Object> editable(Map<?, ?> chapter) {
+        Map<String, Object> copy = Maps.copy(chapter);
+        copy.remove("id");
+        copy.remove("quests");
+        return copy;
     }
 
     public void deleteQuest(String id) {

@@ -429,13 +429,21 @@ public final class QuestServer {
         if (!canEdit(player)) {
             return;
         }
-        store.reloadIfChanged();
+        if (store.reloadIfChanged()) {
+            bookChanged();
+        }
         String id = Maps.str(message, "id");
         @SuppressWarnings("unchecked")
         Map<String, Object> content = message.get("data") instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
         switch (Maps.str(message, "type")) {
-            case "saveChapter" -> store.saveChapter(id, content);
-            case "saveQuest" -> store.saveQuest(Maps.str(message, "chapter"), id, content);
+            case "saveChapter" -> {
+                store.requireChapterUnchanged(id, message.get("base"));
+                store.saveChapter(id, content);
+            }
+            case "saveQuest" -> {
+                store.requireQuestUnchanged(id, message.get("base"));
+                store.saveQuest(Maps.str(message, "chapter"), id, content);
+            }
             case "deleteChapter" -> store.deleteChapter(id);
             default -> store.deleteQuest(id);
         }
