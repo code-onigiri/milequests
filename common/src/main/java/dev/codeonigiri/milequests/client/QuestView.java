@@ -6,6 +6,7 @@ import dev.codeonigiri.milequests.data.EntryType;
 import dev.codeonigiri.milequests.data.Ids;
 import dev.codeonigiri.milequests.data.Maps;
 import dev.codeonigiri.milequests.data.Quest;
+import dev.codeonigiri.milequests.data.Translations;
 import dev.codeonigiri.milequests.progress.NextGuide;
 import dev.codeonigiri.milequests.progress.QuestEngine;
 import net.minecraft.client.Minecraft;
@@ -21,6 +22,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 /** The quest book: chapter list, quest tree and the panel of the opened quest. */
 final class QuestView extends View {
@@ -191,7 +193,7 @@ final class QuestView extends View {
     private void tooltip(GuiGraphics g, Quest quest, int mouseX, int mouseY) {
         List<Component> lines = new ArrayList<>();
         lines.add(title(quest));
-        String subtitle = Maps.str(quest.data(), "subtitle");
+        String subtitle = QuestText.subtitle(quest);
         if (!subtitle.isEmpty()) {
             lines.add(Component.literal(subtitle));
         }
@@ -204,9 +206,7 @@ final class QuestView extends View {
     }
 
     private static Component title(Quest quest) {
-        return quest.title().isEmpty()
-                ? Component.translatable("milequests.untitled")
-                : Component.literal(quest.title());
+        return QuestText.title(quest.id(), quest.title());
     }
 
     private void sidebar(GuiGraphics g, int mouseX, int mouseY) {
@@ -229,7 +229,7 @@ final class QuestView extends View {
             }
             ItemStack icon = GameObjects.stack(Maps.str(chapter.data(), "icon"));
             icon(g, icon.isEmpty() ? new ItemStack(Items.BOOK) : icon, 4, y + 2);
-            fitted(g, Component.literal(chapter.title()), 24, y + 6, SIDEBAR - 30, TEXT);
+            fitted(g, QuestText.chapter(chapter), 24, y + 6, SIDEBAR - 30, TEXT);
             int from = Math.max(TOP, y);
             int to = Math.min(bottom, y + 20);
             if (from < to) {
@@ -273,7 +273,7 @@ final class QuestView extends View {
                 ? Component.translatable("milequests.edit.linking")
                 : chapter == null
                 ? Component.translatable(editing ? "milequests.empty.editBook" : "milequests.empty.book")
-                : Component.literal(chapter.title());
+                : QuestText.chapter(chapter);
         fitted(g, heading, SIDEBAR + 8, 6, right - SIDEBAR - 14, linking != null ? GOLD : TEXT);
         if (editing) {
             int y = height - 11;
@@ -377,7 +377,7 @@ final class QuestView extends View {
         fitted(g, title(quest), labelX, y + 3, right - badgeWidth - labelX - 5, TEXT);
         Chapter chapter = ClientState.book.chapters().get(quest.chapter());
         if (chapter != null) {
-            fitted(g, Component.literal(chapter.title()), labelX, y + 13, right - labelX, MUTED);
+            fitted(g, QuestText.chapter(chapter), labelX, y + 13, right - labelX, MUTED);
         }
         fitted(g, guideReason(suggestion), labelX, y + 23, right - labelX, TEXT);
         hit(x, from, w, to - from, () -> {
@@ -397,7 +397,7 @@ final class QuestView extends View {
         if (task == null) {
             return Component.translatable("milequests.guide.tasksDone");
         }
-        Component action = Describe.task(task);
+        Component action = Describe.task(suggestion.quest().id(), task);
         long required = QuestEngine.required(task);
         long value = required - suggestion.remaining();
         boolean submit = Maps.bool(task, "consume");
@@ -422,14 +422,15 @@ final class QuestView extends View {
         int w = Math.min(280, width - 16);
         int inner = w - 16;
         List<FormattedCharSequence> description = new ArrayList<>();
-        for (String paragraph : Maps.strings(quest.data(), "description")) {
+        for (String paragraph : QuestText.description(quest)) {
             if (paragraph.isEmpty()) {
                 description.add(FormattedCharSequence.EMPTY);
             } else {
                 description.addAll(font().split(Component.literal(paragraph), inner));
             }
         }
-        int content = contentHeight(quest, description.size());
+        String subtitle = QuestText.subtitle(quest);
+        int content = contentHeight(quest, description.size(), !subtitle.isEmpty());
         int h = Math.min(content + 30, height - 16);
         int x = (width - w) / 2;
         int y = (height - h) / 2;
@@ -452,7 +453,6 @@ final class QuestView extends View {
         int mx = visible ? mouseX : -1;
         int my = visible ? mouseY : -1;
         int row = top + 4 - panelScroll;
-        String subtitle = Maps.str(quest.data(), "subtitle");
         if (!subtitle.isEmpty()) {
             fitted(g, Component.literal(subtitle), x + 8, row, inner, MUTED);
             row += 12;
@@ -492,9 +492,9 @@ final class QuestView extends View {
         g.pose().popPose();
     }
 
-    private int contentHeight(Quest quest, int descriptionLines) {
+    private int contentHeight(Quest quest, int descriptionLines, boolean hasSubtitle) {
         int result = 8 + descriptionLines * 10 + quest.tasks().size() * 20 + 32;
-        if (!Maps.str(quest.data(), "subtitle").isEmpty()) {
+        if (hasSubtitle) {
             result += 12;
         }
         if (!QuestEngine.isUnlocked(ClientState.progress, quest)) {
@@ -548,7 +548,7 @@ final class QuestView extends View {
             text(g, Component.literal(status), right, y + 4, complete ? GOOD : TEXT);
             right -= 4;
         }
-        fitted(g, Describe.task(task), x + 20, y + 4, right - x - 22, complete ? GOOD : TEXT);
+        fitted(g, Describe.task(quest.id(), task), x + 20, y + 4, right - x - 22, complete ? GOOD : TEXT);
     }
 
     private int rewardRow(GuiGraphics g, Quest quest, Map<String, Object> reward, int x, int y, int width,
@@ -569,7 +569,7 @@ final class QuestView extends View {
                     () -> ClientState.send("claim", "quest", quest.id(), "reward", id));
             right -= buttonWidth(label);
         }
-        fitted(g, Describe.reward(reward), x + 20, y + 4, right - x - 24, TEXT);
+        fitted(g, Describe.reward(quest.id(), reward), x + 20, y + 4, right - x - 24, TEXT);
         y += 20;
         if (choice) {
             List<Map<String, Object>> entries = Maps.maps(reward, "entries");
@@ -583,7 +583,7 @@ final class QuestView extends View {
                             () -> ClientState.send("claim", "quest", quest.id(), "reward", id, "choice", index));
                     end -= buttonWidth(label);
                 }
-                fitted(g, Describe.reward(entries.get(i)), x + 36, y + 4, end - x - 40, MUTED);
+                fitted(g, Describe.reward(null, entries.get(i)), x + 36, y + 4, end - x - 40, MUTED);
                 y += 20;
             }
         }
@@ -705,8 +705,12 @@ final class QuestView extends View {
 
     private void openMenu(int x, int y, Quest node) {
         Menu next = new Menu(x, y);
+        String locale = QuestText.locale();
+        Component translate = Component.translatable("milequests.edit.translate", locale);
         if (node != null) {
             next.add(Component.translatable("milequests.edit.quest"), () -> editQuest(node))
+                    .add(translate, () -> editTranslation(locale, field -> Translations.questKey(node.id(), field),
+                            List.of("title", "subtitle", "description")))
                     .add(Component.translatable("milequests.edit.view"), () -> openQuest = node.id())
                     .add(Component.translatable("milequests.edit.link"), () -> linking = node.id())
                     .add(Component.translatable("milequests.edit.deleteQuest"),
@@ -719,6 +723,8 @@ final class QuestView extends View {
             }
             Chapter chapter = chapters.get(index);
             next.add(Component.translatable("milequests.edit.chapter"), () -> editChapter(chapter))
+                    .add(translate, () -> editTranslation(locale, field -> Translations.chapterKey(chapter.id()),
+                            List.of("title")))
                     .add(Component.translatable("milequests.edit.deleteChapter"),
                             () -> confirm(x, y, () -> ClientState.send("deleteChapter", "id", chapter.id())));
         } else if (chapter() != null) {
@@ -729,6 +735,38 @@ final class QuestView extends View {
             return;
         }
         menu = next;
+    }
+
+    private void editTranslation(String locale, Function<String, String> key, List<String> names) {
+        Map<String, String> translations = ClientState.book.translations(locale);
+        Map<String, String> base = new LinkedHashMap<>();
+        Map<String, Object> initial = new LinkedHashMap<>();
+        List<EntryType.Field> fields = new ArrayList<>();
+        for (String name : names) {
+            String translationKey = key.apply(name);
+            String text = translations.getOrDefault(translationKey, "");
+            base.put(translationKey, text);
+            boolean lines = name.equals("description");
+            fields.add(new EntryType.Field(name, lines ? EntryType.Kind.LINES : EntryType.Kind.TEXT, null));
+            if (!text.isEmpty()) {
+                initial.put(name, lines ? List.of(text.split("\\n", -1)) : text);
+            }
+        }
+        ClientState.show(new FormView(this, Component.translatable("milequests.edit.translate", locale), fields, initial,
+                data -> {
+                    Map<String, String> updates = new LinkedHashMap<>();
+                    for (String name : names) {
+                        String translationKey = key.apply(name);
+                        String text = name.equals("description")
+                                ? String.join("\n", Maps.strings(data, name)) : Maps.str(data, name);
+                        if (!text.equals(base.get(translationKey))) {
+                            updates.put(translationKey, text);
+                        }
+                    }
+                    if (!updates.isEmpty()) {
+                        ClientState.send("saveTranslations", "locale", locale, "base", base, "data", updates);
+                    }
+                }));
     }
 
     private void confirm(int x, int y, Runnable action) {

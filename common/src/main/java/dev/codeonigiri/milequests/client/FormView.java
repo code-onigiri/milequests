@@ -226,7 +226,8 @@ final class FormView extends View {
             icon(g, Describe.icon(entry), x, y);
             Component edit = Component.translatable("milequests.edit.entry");
             int buttons = end - 16 - buttonWidth(edit);
-            fitted(g, tasks ? Describe.task(entry) : Describe.reward(entry), x + 20, y + 4, buttons - x - 24, TEXT);
+            fitted(g, tasks ? Describe.task(null, entry) : Describe.reward(null, entry),
+                    x + 20, y + 4, buttons - x - 24, TEXT);
             EntryType type = types.get(Maps.str(entry, "type"));
             if (type != null) {
                 button(g, edit, buttons - 2, y + 1, mouseX, mouseY,
