@@ -262,6 +262,13 @@ public final class QuestStore {
                 base instanceof Map<?, ?> map ? editable(map) : null);
     }
 
+    public void requireTranslationsUnchanged(String locale, Object base) {
+        if (base instanceof Map<?, ?> opened) {
+            Map<String, String> current = book.translations(locale);
+            opened.forEach((key, value) -> requireSame(current.getOrDefault(key, ""), value));
+        }
+    }
+
     private static void requireSame(Object current, Object opened) {
         if (!Objects.equals(current, opened)) {
             throw new IllegalArgumentException("Changed since you opened it, so nothing was saved. Open it again.");

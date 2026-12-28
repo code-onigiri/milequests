@@ -449,8 +449,11 @@ public final class QuestServer {
                 store.requireQuestUnchanged(id, message.get("base"));
                 store.saveQuest(Maps.str(message, "chapter"), id, content);
             }
-            case "saveTranslations" ->
-                    store.saveTranslations(Maps.str(message, "locale"), Translations.strings(content));
+            case "saveTranslations" -> {
+                String locale = Maps.str(message, "locale");
+                store.requireTranslationsUnchanged(locale, message.get("base"));
+                store.saveTranslations(locale, Translations.strings(content));
+            }
             case "deleteChapter" -> store.deleteChapter(id);
             default -> store.deleteQuest(id);
         }

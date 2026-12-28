@@ -585,11 +585,14 @@ final class QuestView extends View {
     }
 
     private void editTranslation(String locale, Function<String, String> key, List<String> names) {
-        Map<String, String> base = ClientState.book.translations(locale);
+        Map<String, String> translations = ClientState.book.translations(locale);
+        Map<String, String> base = new LinkedHashMap<>();
         Map<String, Object> initial = new LinkedHashMap<>();
         List<EntryType.Field> fields = new ArrayList<>();
         for (String name : names) {
-            String text = base.getOrDefault(key.apply(name), "");
+            String translationKey = key.apply(name);
+            String text = translations.getOrDefault(translationKey, "");
+            base.put(translationKey, text);
             boolean lines = name.equals("description");
             fields.add(new EntryType.Field(name, lines ? EntryType.Kind.LINES : EntryType.Kind.TEXT, null));
             if (!text.isEmpty()) {
@@ -603,12 +606,12 @@ final class QuestView extends View {
                         String translationKey = key.apply(name);
                         String text = name.equals("description")
                                 ? String.join("\n", Maps.strings(data, name)) : Maps.str(data, name);
-                        if (!text.equals(base.getOrDefault(translationKey, ""))) {
+                        if (!text.equals(base.get(translationKey))) {
                             updates.put(translationKey, text);
                         }
                     }
                     if (!updates.isEmpty()) {
-                        ClientState.send("saveTranslations", "locale", locale, "data", updates);
+                        ClientState.send("saveTranslations", "locale", locale, "base", base, "data", updates);
                     }
                 }));
     }

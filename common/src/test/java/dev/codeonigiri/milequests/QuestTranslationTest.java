@@ -100,6 +100,27 @@ class QuestTranslationTest {
     }
 
     @Test
+    void rejectsStaleTranslationSavesAndAcceptsFreshOnes() {
+        QuestStore store = sample();
+        Map<String, String> emptyBase = Map.of(TITLE, "", SUBTITLE, "");
+        store.requireTranslationsUnchanged("ja_jp", emptyBase);
+        store.saveTranslations("ja_jp", Map.of(TITLE, "First"));
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> {
+            store.requireTranslationsUnchanged("ja_jp", emptyBase);
+            store.saveTranslations("ja_jp", Map.of(TITLE, "Stale"));
+        });
+        assertEquals("Changed since you opened it, so nothing was saved. Open it again.", error.getMessage());
+        assertEquals("First", store.book().translations("ja_jp").get(TITLE));
+
+        Map<String, String> freshBase = Map.of(TITLE, "First", SUBTITLE, "");
+        store.saveTranslations("ja_jp", Map.of(DESCRIPTION, "Unrelated edit"));
+        store.requireTranslationsUnchanged("ja_jp", freshBase);
+        store.saveTranslations("ja_jp", Map.of(TITLE, "Second"));
+        assertEquals(Map.of(TITLE, "Second", DESCRIPTION, "Unrelated edit"), store.book().translations("ja_jp"));
+    }
+
+    @Test
     void exportsSourceTextAndCountsOnlyMissingNonEmptySourceEntries() throws IOException {
         QuestStore store = sample();
         assertEquals(5, store.missingTranslations("ja_jp"));
