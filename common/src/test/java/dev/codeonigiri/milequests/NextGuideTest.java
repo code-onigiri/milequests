@@ -77,6 +77,26 @@ class NextGuideTest {
     }
 
     @Test
+    void submissionTasksWithTheSameSpecShareTheInventory() {
+        String logs = "minecraft:oak_log";
+        Map<String, Object> first = Map.of("id", "first", "type", "item", "item", logs, "consume", true, "count", 4L);
+        Map<String, Object> second = Map.of("id", "second", "type", "item", "item", logs, "consume", true, "count", 4L);
+        Quest submitLogs = quest("submitLogs", first, second);
+        QuestBook book = book(submitLogs);
+        Progress progress = new Progress();
+
+        Suggestion partial = NextGuide.suggest(book, progress, Set.of(), spec -> logs.equals(spec) ? 4 : 0).get(0);
+        assertEquals(Kind.MAKE_PROGRESS, partial.kind());
+        assertEquals(4, partial.inInventory());
+        assertEquals(Kind.READY_NOW,
+                NextGuide.suggest(book, progress, Set.of(), spec -> logs.equals(spec) ? 8 : 0).get(0).kind());
+
+        QuestEngine.raise(progress, submitLogs, first, 3);
+        assertEquals(Kind.READY_NOW,
+                NextGuide.suggest(book, progress, Set.of(), spec -> logs.equals(spec) ? 5 : 0).get(0).kind());
+    }
+
+    @Test
     void prefersInventoryMatchesThenHigherTaskCompletion() {
         Map<String, Object> collect = item(false);
         Quest unchanged = quest("unchanged", collect, KILL, CHECK);

@@ -59,6 +59,7 @@ public final class NextGuide {
     private static Suggestion active(Quest quest, Progress progress, ToLongFunction<String> inventoryCount,
             ToLongFunction<String> submitCount, int unlocks) {
         List<Map<String, Object>> tasks = quest.tasks();
+        Map<String, Long> remainingToSubmit = new HashMap<>();
         int done = 0;
         boolean ready = true;
         boolean actionable = false;
@@ -77,10 +78,17 @@ public final class NextGuide {
             boolean item = type.equals("item");
             boolean consume = item && Maps.bool(task, "consume");
             boolean checkbox = type.equals("checkbox");
-            long count = item ? (consume ? submitCount : inventoryCount).applyAsLong(Maps.str(task, "item")) : 0;
+            String spec = Maps.str(task, "item");
+            long count = item ? (consume ? submitCount : inventoryCount).applyAsLong(spec) : 0;
             long missing = required - value;
             boolean hasItems = item && count > (consume ? 0 : value);
-            ready &= checkbox || (item && count >= (consume ? missing : required));
+            if (consume) {
+                long available = remainingToSubmit.getOrDefault(spec, count);
+                ready &= available >= missing;
+                remainingToSubmit.put(spec, Math.max(0, available - missing));
+            } else {
+                ready &= checkbox || (item && count >= required);
+            }
             actionable |= hasItems || checkbox || value > 0;
             int rank = hasItems ? 0 : checkbox ? 1 : value > 0 ? 2 : 3;
             if (rank < focusRank) {
