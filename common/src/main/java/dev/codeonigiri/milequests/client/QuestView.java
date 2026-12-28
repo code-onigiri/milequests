@@ -203,7 +203,7 @@ final class QuestView extends View {
         g.fill(0, 0, SIDEBAR, height, PANEL);
         g.fill(SIDEBAR - 1, 0, SIDEBAR, height, EDGE);
         text(g, Component.translatable("milequests.title"), 6, 6, TEXT);
-        int bottom = height - (ClientState.team.isEmpty() ? 0 : 14);
+        int bottom = sidebarBottom();
         int content = ClientState.book.chapters().size() * 22 + (editing ? 18 : 0);
         sidebarScroll = Math.max(0, Math.min(sidebarScroll, content - (bottom - TOP)));
         g.enableScissor(0, TOP, SIDEBAR, bottom);
@@ -545,6 +545,11 @@ final class QuestView extends View {
 
     // Editing
 
+    /** Where the chapter list ends, above the team label if there is one. */
+    private int sidebarBottom() {
+        return height - (ClientState.team.isEmpty() ? 0 : 14);
+    }
+
     private void openMenu(int x, int y, Quest node) {
         Menu next = new Menu(x, y);
         if (node != null) {
@@ -556,7 +561,7 @@ final class QuestView extends View {
         } else if (x < SIDEBAR) {
             int index = (y - TOP + sidebarScroll) / 22;
             List<Chapter> chapters = List.copyOf(ClientState.book.chapters().values());
-            if (y < TOP || index >= chapters.size()) {
+            if (y < TOP || y >= sidebarBottom() || index >= chapters.size()) {
                 return;
             }
             Chapter chapter = chapters.get(index);
