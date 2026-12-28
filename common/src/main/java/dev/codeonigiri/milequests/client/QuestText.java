@@ -33,6 +33,13 @@ final class QuestText {
         return title.isEmpty() ? Component.translatable("milequests.untitled") : Component.literal(title);
     }
 
+    static void showCompletion(String quest, String fallback) {
+        var player = Minecraft.getInstance().player;
+        if (player != null) {
+            player.displayClientMessage(Component.translatable("milequests.completed", title(quest, fallback)), false);
+        }
+    }
+
     static String subtitle(Quest quest) {
         return text(Translations.questKey(quest.id(), "subtitle"), Maps.str(quest.data(), "subtitle"));
     }

@@ -25,8 +25,8 @@ final class ForgeClient {
                 .addListener((RegisterKeyMappingsEvent event) -> event.register(OPEN));
         MinecraftForge.EVENT_BUS.addListener((TickEvent.ClientTickEvent event) -> {
             while (event.phase == TickEvent.Phase.END && OPEN.consumeClick()) {
-                if (Minecraft.getInstance().screen == null) {
-                    ClientState.open();
+                if (Minecraft.getInstance().screen == null && Minecraft.getInstance().player != null) {
+                    ClientState.requestOpen();
                 }
             }
         });
