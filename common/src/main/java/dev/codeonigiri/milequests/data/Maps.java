@@ -53,6 +53,16 @@ public final class Maps {
         return result;
     }
 
+    /** Removes those of {@code keys} whose value says no more than leaving them out. */
+    public static void removeEmpty(Map<String, Object> map, List<String> keys) {
+        for (String key : keys) {
+            Object value = map.get(key);
+            if ("".equals(value) || Boolean.FALSE.equals(value) || value instanceof List<?> list && list.isEmpty()) {
+                map.remove(key);
+            }
+        }
+    }
+
     public static Map<String, Object> copy(Map<?, ?> source) {
         Map<String, Object> result = new LinkedHashMap<>();
         source.forEach((key, value) -> result.put(String.valueOf(key), copyValue(value)));

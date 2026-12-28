@@ -87,8 +87,7 @@ final class FormView extends View {
     }
 
     private void saveAndClose() {
-        data.values().removeIf(value -> "".equals(value) || Boolean.FALSE.equals(value)
-                || value instanceof List<?> list && list.isEmpty());
+        Maps.removeEmpty(data, fields.stream().map(EntryType.Field::key).toList());
         if (data.get("description") instanceof List<?> lines && lines.stream().allMatch(""::equals)) {
             data.remove("description");
         }

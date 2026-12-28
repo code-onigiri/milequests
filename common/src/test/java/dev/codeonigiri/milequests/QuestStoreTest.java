@@ -1,6 +1,7 @@
 package dev.codeonigiri.milequests;
 
 import dev.codeonigiri.milequests.data.EntryType;
+import dev.codeonigiri.milequests.data.Maps;
 import dev.codeonigiri.milequests.data.QuestBook;
 import dev.codeonigiri.milequests.data.QuestStore;
 import dev.codeonigiri.milequests.data.Toml;
@@ -188,6 +189,13 @@ class QuestStoreTest {
         Messages.encode(Messages.of("check", "quest", "a"))
                 .forEach(chunk -> decoder.accept(chunk, 4096, received::set));
         assertEquals("a", received.get().get("quest"));
+    }
+
+    @Test
+    void savingAFormOnlyPrunesItsOwnFields() {
+        Map<String, Object> data = new java.util.LinkedHashMap<>(Map.of("title", "", "hidden", false, "note", ""));
+        Maps.removeEmpty(data, List.of("title"));
+        assertEquals(Map.of("hidden", false, "note", ""), data);
     }
 
     @Test
