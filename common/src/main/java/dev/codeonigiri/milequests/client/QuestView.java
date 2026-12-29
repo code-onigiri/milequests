@@ -6,6 +6,7 @@ import dev.codeonigiri.milequests.data.EntryType;
 import dev.codeonigiri.milequests.data.Ids;
 import dev.codeonigiri.milequests.data.Maps;
 import dev.codeonigiri.milequests.data.Quest;
+import dev.codeonigiri.milequests.data.QuestBook.ChapterEntry;
 import dev.codeonigiri.milequests.data.Translations;
 import dev.codeonigiri.milequests.progress.NextGuide;
 import dev.codeonigiri.milequests.progress.QuestEngine;
@@ -19,20 +20,25 @@ import net.minecraft.world.item.Items;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 
 /** The quest book: chapter list, quest tree and the panel of the opened quest. */
 final class QuestView extends View {
-    private static final int SIDEBAR = 110;
+    private static final int SIDEBAR = 120;
     private static final int TOP = 20;
+    private static final int CHAPTER_ROW = 22;
+    private static final int CHAPTER_TOGGLE = 10;
     private static final int GRID = 32;
     private static final int NODE = 24;
     private static final int GUIDE_ROW = 36;
 
     private String chapterId = "";
+    private final Set<String> collapsed = new HashSet<>();
     private String openQuest;
     private String linking;
     private Menu menu;
@@ -85,7 +91,7 @@ final class QuestView extends View {
     private Chapter chapter() {
         Chapter chapter = ClientState.book.chapters().get(chapterId);
         if (chapter == null && !ClientState.book.chapters().isEmpty()) {
-            chapter = ClientState.book.chapters().values().iterator().next();
+            chapter = ClientState.book.chapterTree(collapsed).get(0).chapter();
             select(chapter.id());
         }
         return chapter;
@@ -214,33 +220,48 @@ final class QuestView extends View {
         g.fill(SIDEBAR - 1, 0, SIDEBAR, height, EDGE);
         text(g, Component.translatable("milequests.title"), 6, 6, TEXT);
         int bottom = sidebarBottom();
-        int content = ClientState.book.chapters().size() * 22 + (editing ? 18 : 0);
-        sidebarScroll = Math.max(0, Math.min(sidebarScroll, content - (bottom - TOP)));
+        List<ChapterEntry> chapters = ClientState.book.chapterTree(collapsed);
+        sidebarScroll = clampedSidebarScroll(chapters.size());
         g.enableScissor(0, TOP, SIDEBAR, bottom);
         if (mouseY < TOP || mouseY >= bottom) {
             mouseX = -1;
         }
         int y = TOP - sidebarScroll;
-        for (Chapter chapter : ClientState.book.chapters().values()) {
+        for (ChapterEntry entry : chapters) {
+            Chapter chapter = entry.chapter();
+            int toggleX = 3 + Math.min(entry.depth(), 4) * 8;
+            int iconX = toggleX + CHAPTER_TOGGLE;
             boolean selected = chapter.id().equals(chapterId);
             boolean over = inside(mouseX, mouseY, 2, y, SIDEBAR - 5, 20);
             if (selected || over) {
                 g.fill(2, y, SIDEBAR - 3, y + 20, selected ? 0xFF50567A : 0xFF36363E);
             }
+            if (entry.hasChildren()) {
+                boolean toggleOver = inside(mouseX, mouseY, toggleX, y, CHAPTER_TOGGLE, 20);
+                text(g, Component.literal(collapsed.contains(chapter.id()) ? ">" : "v"),
+                        toggleX + 2, y + 6, toggleOver ? TEXT : MUTED);
+            }
             ItemStack icon = GameObjects.stack(Maps.str(chapter.data(), "icon"));
-            icon(g, icon.isEmpty() ? new ItemStack(Items.BOOK) : icon, 4, y + 2);
-            fitted(g, QuestText.chapter(chapter), 24, y + 6, SIDEBAR - 30, TEXT);
+            icon(g, icon.isEmpty() ? new ItemStack(Items.BOOK) : icon, iconX, y + 2);
+            fitted(g, QuestText.chapter(chapter), iconX + 20, y + 6, SIDEBAR - iconX - 26, TEXT);
             int from = Math.max(TOP, y);
             int to = Math.min(bottom, y + 20);
             if (from < to) {
                 hit(2, from, SIDEBAR - 5, to - from, () -> select(chapter.id()));
+                if (entry.hasChildren()) {
+                    hit(toggleX, from, CHAPTER_TOGGLE, to - from, () -> {
+                        if (!collapsed.add(chapter.id())) {
+                            collapsed.remove(chapter.id());
+                        }
+                    });
+                }
             }
-            y += 22;
+            y += CHAPTER_ROW;
         }
         // Only once fully in view, so that it cannot be clicked while cut off.
         if (editing && y + 2 >= TOP && y + 16 <= bottom) {
             button(g, Component.translatable("milequests.edit.newChapter"), 4, y + 2, mouseX, mouseY,
-                    () -> editChapter(null));
+                    () -> editChapter(null, ""));
         }
         g.disableScissor();
         if (!ClientState.team.isEmpty()) {
@@ -673,7 +694,7 @@ final class QuestView extends View {
         } else if (openQuest != null) {
             panelScroll -= (int) (amount * 16);
         } else if (x < SIDEBAR) {
-            sidebarScroll -= (int) (amount * 22);
+            sidebarScroll -= (int) (amount * CHAPTER_ROW);
         } else {
             panY += amount * 16;
         }
@@ -703,6 +724,11 @@ final class QuestView extends View {
         return height - (ClientState.team.isEmpty() ? 0 : 14);
     }
 
+    private int clampedSidebarScroll(int chapters) {
+        int content = chapters * CHAPTER_ROW + (editing ? 18 : 0);
+        return Math.max(0, Math.min(sidebarScroll, content - (sidebarBottom() - TOP)));
+    }
+
     private void openMenu(int x, int y, Quest node) {
         Menu next = new Menu(x, y);
         String locale = QuestText.locale();
@@ -716,13 +742,14 @@ final class QuestView extends View {
                     .add(Component.translatable("milequests.edit.deleteQuest"),
                             () -> confirm(x, y, () -> ClientState.send("deleteQuest", "id", node.id())));
         } else if (x < SIDEBAR) {
-            int index = (y - TOP + sidebarScroll) / 22;
-            List<Chapter> chapters = List.copyOf(ClientState.book.chapters().values());
+            List<ChapterEntry> chapters = ClientState.book.chapterTree(collapsed);
+            int index = (y - TOP + clampedSidebarScroll(chapters.size())) / CHAPTER_ROW;
             if (y < TOP || y >= sidebarBottom() || index >= chapters.size()) {
                 return;
             }
-            Chapter chapter = chapters.get(index);
-            next.add(Component.translatable("milequests.edit.chapter"), () -> editChapter(chapter))
+            Chapter chapter = chapters.get(index).chapter();
+            next.add(Component.translatable("milequests.edit.chapter"), () -> editChapter(chapter, chapter.parent()))
+                    .add(Component.translatable("milequests.edit.newSubChapter"), () -> editChapter(null, chapter.id()))
                     .add(translate, () -> editTranslation(locale, field -> Translations.chapterKey(chapter.id()),
                             List.of("title")))
                     .add(Component.translatable("milequests.edit.deleteChapter"),
@@ -817,18 +844,35 @@ final class QuestView extends View {
                 Maps.copy(quest.data()), data -> saveQuest(quest, base, data)));
     }
 
-    private void editChapter(Chapter chapter) {
+    private void editChapter(Chapter chapter, String parentId) {
         String id = chapter == null ? Ids.random() : chapter.id();
         Map<String, Object> initial = chapter == null ? new LinkedHashMap<>() : Maps.copy(chapter.data());
         if (chapter == null) {
             initial.put("order", (long) ClientState.book.chapters().size());
+            initial.put("parent", parentId);
+        }
+        Map<String, Component> parents = new LinkedHashMap<>();
+        parents.put("", Component.translatable("milequests.edit.topLevel"));
+        for (ChapterEntry entry : ClientState.book.chapterTree(Set.of())) {
+            Chapter parent = entry.chapter();
+            if (Ids.isValid(parent.id()) && !ClientState.book.createsChapterCycle(id, parent.id())) {
+                parents.put(parent.id(), QuestText.chapter(parent));
+            }
         }
         List<EntryType.Field> fields = List.of(
                 new EntryType.Field("title", EntryType.Kind.TEXT, ""),
                 new EntryType.Field("icon", EntryType.Kind.ITEM, ""),
-                new EntryType.Field("order", EntryType.Kind.NUMBER, 0L));
-        ClientState.show(new FormView(this, Component.translatable("milequests.edit.chapter"), fields, initial,
+                new EntryType.Field("order", EntryType.Kind.NUMBER, 0L),
+                new EntryType.Field("parent", EntryType.Kind.CHAPTER_PARENT, null));
+        ClientState.show(new FormView(this, Component.translatable("milequests.edit.chapter"), fields, initial, parents,
                 data -> {
+                    Set<String> seen = new HashSet<>();
+                    String ancestor = Maps.str(data, "parent");
+                    while (!ancestor.isEmpty() && seen.add(ancestor)) {
+                        collapsed.remove(ancestor);
+                        Chapter parent = ClientState.book.chapters().get(ancestor);
+                        ancestor = parent == null ? "" : parent.parent();
+                    }
                     select(id);
                     ClientState.send("saveChapter", "id", id,
                             "base", chapter == null ? null : chapter.data(), "data", data);

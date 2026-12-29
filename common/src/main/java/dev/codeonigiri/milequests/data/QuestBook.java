@@ -1,17 +1,24 @@
 package dev.codeonigiri.milequests.data;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.ArrayDeque;
-import java.util.Deque;
 
 /** Every chapter and quest, indexed by id. Quest ids are unique across chapters. */
 public final class QuestBook {
+    private static final Comparator<Chapter> CHAPTER_ORDER =
+            Comparator.comparingLong(Chapter::order).thenComparing(Chapter::id);
+
+    public record ChapterEntry(Chapter chapter, int depth, boolean hasChildren) {
+    }
+
     private final Map<String, Chapter> chapters = new LinkedHashMap<>();
     private final Map<String, Quest> quests = new LinkedHashMap<>();
     private final Map<String, Map<String, String>> translations = new LinkedHashMap<>();
@@ -26,7 +33,7 @@ public final class QuestBook {
     QuestBook(List<Chapter> source, Map<String, Map<String, String>> locales) {
         locales.forEach((locale, values) -> translations.put(locale, Map.copyOf(values)));
         source.stream()
-                .sorted(Comparator.comparingLong(Chapter::order).thenComparing(Chapter::id))
+                .sorted(CHAPTER_ORDER)
                 .forEach(chapter -> {
                     chapters.put(chapter.id(), chapter);
                     quests.putAll(chapter.quests());
@@ -35,6 +42,73 @@ public final class QuestBook {
 
     public Map<String, Chapter> chapters() {
         return chapters;
+    }
+
+    public boolean createsChapterCycle(String chapterId, String parentId) {
+        Set<String> seen = new HashSet<>();
+        while (!parentId.isEmpty() && seen.add(parentId)) {
+            if (parentId.equals(chapterId)) {
+                return true;
+            }
+            Chapter parent = chapters.get(parentId);
+            parentId = parent == null ? "" : parent.parent();
+        }
+        return false;
+    }
+
+    public List<ChapterEntry> chapterTree(Set<String> collapsed) {
+        Set<String> cyclic = cyclicChapters();
+        Map<String, List<Chapter>> children = new HashMap<>();
+        chapters.values().stream().sorted(CHAPTER_ORDER).forEach(chapter -> {
+            String parent = chapter.parent();
+            if (cyclic.contains(chapter.id()) || !chapters.containsKey(parent)) {
+                parent = "";
+            }
+            children.computeIfAbsent(parent, key -> new ArrayList<>()).add(chapter);
+        });
+        List<ChapterEntry> entries = new ArrayList<>();
+        Deque<ChapterEntry> pending = new ArrayDeque<>();
+        pushChapters(pending, children, "", 0);
+        while (!pending.isEmpty()) {
+            ChapterEntry entry = pending.pop();
+            entries.add(entry);
+            String id = entry.chapter().id();
+            if (!collapsed.contains(id)) {
+                pushChapters(pending, children, id, entry.depth() + 1);
+            }
+        }
+        return entries;
+    }
+
+    private Set<String> cyclicChapters() {
+        Set<String> cyclic = new HashSet<>();
+        Set<String> visited = new HashSet<>();
+        for (Chapter chapter : chapters.values()) {
+            Set<String> path = new HashSet<>();
+            Chapter next = chapter;
+            while (next != null && !visited.contains(next.id())) {
+                if (!path.add(next.id())) {
+                    Chapter start = next;
+                    do {
+                        cyclic.add(next.id());
+                        next = chapters.get(next.parent());
+                    } while (next != start);
+                    break;
+                }
+                next = next.parent().isEmpty() ? null : chapters.get(next.parent());
+            }
+            visited.addAll(path);
+        }
+        return cyclic;
+    }
+
+    private static void pushChapters(Deque<ChapterEntry> pending, Map<String, List<Chapter>> children, String parent,
+            int depth) {
+        List<Chapter> siblings = children.getOrDefault(parent, List.of());
+        for (int i = siblings.size() - 1; i >= 0; i--) {
+            Chapter chapter = siblings.get(i);
+            pending.push(new ChapterEntry(chapter, depth, children.containsKey(chapter.id())));
+        }
     }
 
     public Map<String, Quest> quests() {

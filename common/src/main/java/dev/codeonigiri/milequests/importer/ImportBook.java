@@ -32,14 +32,18 @@ final class ImportBook {
     private record Grid(long x, long y) {
     }
 
-    private record ImportedChapter(Map<String, Object> data, Set<Grid> positions) {
+    private record ImportedChapter(Map<String, Object> data, Set<Grid> positions, String parent) {
     }
 
     private record ImportedQuest(String chapter, Map<String, Object> data, List<String> dependencies) {
     }
 
     boolean chapter(String ref, Map<String, Object> data) {
-        if (chapters.putIfAbsent(ref, new ImportedChapter(data, new HashSet<>())) != null) {
+        return chapter(ref, data, null);
+    }
+
+    boolean chapter(String ref, Map<String, Object> data, String parent) {
+        if (chapters.putIfAbsent(ref, new ImportedChapter(data, new HashSet<>(), parent)) != null) {
             warn("Chapter " + ref, "duplicate chapter ID; skipped");
             return false;
         }
@@ -136,7 +140,12 @@ final class ImportBook {
                 Path path = directory.resolve(chapterIds.get(entry.getKey()));
                 Files.createDirectory(path);
                 created.add(path);
-                write(path.resolve("chapter.toml"), entry.getValue().data(), created);
+                ImportedChapter chapter = entry.getValue();
+                Map<String, Object> data = Maps.copy(chapter.data());
+                if (chapter.parent() != null) {
+                    data.put("parent", chapterIds.get(chapter.parent()));
+                }
+                write(path.resolve("chapter.toml"), data, created);
             }
             for (Quest quest : graph.quests().values()) {
                 Path path = directory.resolve(quest.chapter()).resolve(quest.id() + ".toml");
