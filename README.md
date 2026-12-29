@@ -11,6 +11,8 @@ Chapters of quests in a dependency tree, with an in-game editor and progress sha
 ## Playing
 
 Press `J` or run `/milequests open` to open the quest book.
+Scroll over the quest tree to zoom around the pointer, or use the **−** and **+** buttons.
+Click the zoom percentage to reset to 100%.
 
 Operators, and the owner of a singleplayer world, get an **Edit** button: left-click a quest
 to edit it, drag to move it, and right-click to create, link or delete quests.

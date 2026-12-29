@@ -12,6 +12,7 @@
   "milequests.tasks": "Tasks",
   "milequests.rewards": "Rewards",
   "milequests.requires": "Requires: %s",
+  "milequests.zoom.reset": "Reset zoom",
   "milequests.empty.book": "No quests yet",
   "milequests.empty.editBook": "Add a chapter to start",
   "milequests.empty.chapter": "No quests in this chapter",

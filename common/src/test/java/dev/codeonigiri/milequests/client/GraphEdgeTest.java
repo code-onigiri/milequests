@@ -37,6 +37,20 @@ class GraphEdgeTest {
     }
 
     @Test
+    void clipsSnappedStrokesAtBothZoomLimits() {
+        TreeViewport viewport = new TreeViewport();
+        viewport.zoom(-100, 0, 0);
+        int thin = viewport.screenStroke(2);
+        assertEquals(List.of(new Rectangle(0, 2, 10, 3)), rectangles(-7, 2.75, 17, 2.75, thin));
+        assertTrue(rectangles(-7, 10, 17, 10, thin).isEmpty());
+
+        viewport.zoom(100, 0, 0);
+        int thick = viewport.screenStroke(2);
+        assertEquals(List.of(new Rectangle(0, 0, 10, 1)), rectangles(-7, -2, 17, -2, thick));
+        assertTrue(rectangles(-7, -3, 17, -3, thick).isEmpty());
+    }
+
+    @Test
     void batchedSpansMatchClippedOriginalPixelsInEveryDirection() {
         int[] positions = {-7, -1, 0, 3, 7, 10, 15};
         for (int x1 : positions) {
@@ -52,8 +66,12 @@ class GraphEdgeTest {
     }
 
     private static List<Rectangle> rectangles(int x1, int y1, int x2, int y2) {
+        return rectangles(x1, y1, x2, y2, 2);
+    }
+
+    private static List<Rectangle> rectangles(double x1, double y1, double x2, double y2, int stroke) {
         List<Rectangle> result = new ArrayList<>();
-        GraphEdge.draw(x1, y1, x2, y2, 0, 0, 10, 10,
+        GraphEdge.draw(x1, y1, x2, y2, stroke, 0, 0, 10, 10,
                 (left, top, right, bottom) -> result.add(new Rectangle(left, top, right, bottom)));
         return result;
     }

@@ -39,6 +39,10 @@ final class QuestView extends View {
     private static final int GRID = 32;
     private static final int NODE = 24;
     private static final int GUIDE_ROW = 36;
+    private static final int ZOOM_MARGIN = 4;
+    private static final int ZOOM_GAP = 2;
+    private static final Component ZOOM_OUT = Component.literal("-");
+    private static final Component ZOOM_IN = Component.literal("+");
 
     private String chapterId = "";
     private final Set<String> collapsed = new HashSet<>();
@@ -46,8 +50,7 @@ final class QuestView extends View {
     private String linking;
     private Menu menu;
     private boolean editing;
-    private double panX;
-    private double panY;
+    private final TreeViewport viewport = new TreeViewport();
     private boolean centred;
     private int panelScroll;
     private int sidebarScroll;
@@ -59,10 +62,13 @@ final class QuestView extends View {
     private GuideSnapshot guideSnapshot;
     private final InventorySnapshot guideInventory = new InventorySnapshot();
 
-    private String pressed;
-    private boolean panning;
-    private double dragX;
-    private double dragY;
+    private final TreeGesture gesture = new TreeGesture();
+
+    @Override
+    public void resize(int width, int height) {
+        super.resize(width, height);
+        gesture.cancel();
+    }
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
@@ -74,10 +80,14 @@ final class QuestView extends View {
         int hoverX = modal ? -1 : mouseX;
         int hoverY = modal ? -1 : mouseY;
 
-        Quest hovered = chapter == null ? null : tree(g, chapter, hoverX, hoverY);
+        boolean overZoom = !modal && chapter != null && overZoom(mouseX, mouseY);
+        Quest hovered = chapter == null ? null : tree(g, chapter, overZoom ? -1 : hoverX, hoverY);
         sidebar(g, hoverX, hoverY);
         header(g, chapter, hoverX, hoverY);
-        if (hovered != null && !modal && pressed == null) {
+        if (!modal && chapter != null) {
+            zoomControls(g, mouseX, mouseY);
+        }
+        if (hovered != null && !modal && gesture.pressed == null) {
             tooltip(g, hovered, mouseX, mouseY);
         }
         if (openQuest != null) {
@@ -114,25 +124,40 @@ final class QuestView extends View {
         return Math.max(12, (int) Math.round(NODE * quest.size()));
     }
 
-    private int nodeCenterX(Quest quest) {
-        return (int) panX + quest.x() * GRID;
+    private static int nodeCenterX(Quest quest) {
+        return quest.x() * GRID;
     }
 
-    private int nodeCenterY(Quest quest) {
-        return (int) panY + quest.y() * GRID;
+    private static int nodeCenterY(Quest quest) {
+        return quest.y() * GRID;
+    }
+
+    private boolean inCanvas(double x, double y) {
+        return inside(x, y, SIDEBAR, TOP, width - SIDEBAR, height - TOP);
+    }
+
+    private double canvasCenterX() {
+        return (SIDEBAR + width) / 2.0;
+    }
+
+    private double canvasCenterY() {
+        return (TOP + height) / 2.0;
     }
 
     private Quest nodeAt(double x, double y) {
         Chapter chapter = chapter();
-        if (chapter == null || !inside(x, y, SIDEBAR, TOP, width - SIDEBAR, height - TOP)) {
+        if (chapter == null || !inCanvas(x, y)) {
             return null;
         }
+        double worldX = viewport.worldX(x);
+        double worldY = viewport.worldY(y);
         Quest hit = null;
         for (Quest quest : chapter.quests().values()) {
             int size = nodeSize(quest);
             int left = nodeCenterX(quest) - size / 2;
             int top = nodeCenterY(quest) - size / 2;
-            if (inside(x, y, left, top, size, size) && NodeShape.contains(quest.shape(), left, top, size, x, y)) {
+            if (inside(worldX, worldY, left, top, size, size)
+                    && NodeShape.contains(quest.shape(), left, top, size, worldX, worldY)) {
                 hit = quest;
             }
         }
@@ -140,30 +165,34 @@ final class QuestView extends View {
     }
 
     private Quest tree(GuiGraphics g, Chapter chapter, int mouseX, int mouseY) {
-        if (!centred && !chapter.quests().isEmpty()) {
+        if (!centred) {
             centred = true;
             var quests = chapter.quests().values();
             int minX = quests.stream().mapToInt(Quest::x).min().orElse(0);
             int maxX = quests.stream().mapToInt(Quest::x).max().orElse(0);
             int minY = quests.stream().mapToInt(Quest::y).min().orElse(0);
             int maxY = quests.stream().mapToInt(Quest::y).max().orElse(0);
-            panX = SIDEBAR + (width - SIDEBAR) / 2.0 - (minX + maxX) * GRID / 2.0;
-            panY = TOP + (height - TOP) / 2.0 - (minY + maxY) * GRID / 2.0;
-        } else if (!centred) {
-            centred = true;
-            panX = SIDEBAR + (width - SIDEBAR) / 2.0;
-            panY = TOP + (height - TOP) / 2.0;
+            viewport.center(((double) minX + maxX) * GRID / 2, ((double) minY + maxY) * GRID / 2,
+                    canvasCenterX(), canvasCenterY());
         }
         g.enableScissor(SIDEBAR, TOP, width, height);
         edges(g, chapter);
         Quest hovered = nodeAt(mouseX, mouseY);
+        double left = viewport.worldX(SIDEBAR);
+        double top = viewport.worldY(TOP);
+        double right = viewport.worldX(width);
+        double bottom = viewport.worldY(height);
+        g.pose().pushPose();
+        g.pose().translate(viewport.offsetX(), viewport.offsetY(), 0);
+        float zoom = (float) viewport.scale();
+        g.pose().scale(zoom, zoom, 1);
         for (Quest quest : chapter.quests().values()) {
             int size = nodeSize(quest);
             int centerX = nodeCenterX(quest);
             int centerY = nodeCenterY(quest);
             int x = centerX - size / 2;
             int y = centerY - size / 2;
-            if (x + size <= SIDEBAR || x >= width || y + size <= TOP || y - 2 >= height) {
+            if (x + size <= left || x >= right || y + size <= top || y - 2 >= bottom) {
                 continue;
             }
             String shape = quest.shape();
@@ -194,6 +223,7 @@ final class QuestView extends View {
             }
             g.pose().popPose();
         }
+        g.pose().popPose();
         if (chapter.quests().isEmpty()) {
             text(g, Component.translatable(editing ? "milequests.empty.edit" : "milequests.empty.chapter"),
                     SIDEBAR + 10, TOP + 10, MUTED);
@@ -202,16 +232,52 @@ final class QuestView extends View {
         return hovered;
     }
 
+    private static int zoomWidth() {
+        return buttonWidth(ZOOM_OUT) + buttonWidth(Component.literal("300%")) + buttonWidth(ZOOM_IN) + 2 * ZOOM_GAP;
+    }
+
+    private int zoomX() {
+        return width - ZOOM_MARGIN - zoomWidth();
+    }
+
+    private boolean overZoom(double x, double y) {
+        return zoomX() >= SIDEBAR && inside(x, y, zoomX(), TOP + ZOOM_MARGIN, zoomWidth(), 14);
+    }
+
+    private void zoomControls(GuiGraphics g, int mouseX, int mouseY) {
+        int x = zoomX();
+        if (x < SIDEBAR) {
+            return;
+        }
+        int y = TOP + ZOOM_MARGIN;
+        int plusX = width - ZOOM_MARGIN - buttonWidth(ZOOM_IN);
+        g.pose().pushPose();
+        g.pose().translate(0, 0, 250);
+        x += button(g, ZOOM_OUT, x, y, mouseX, mouseY,
+                () -> viewport.zoom(-1, canvasCenterX(), canvasCenterY())) + ZOOM_GAP;
+        Component percent = Component.literal(Math.round(viewport.scale() * 100) + "%");
+        int resetX = x + (plusX - ZOOM_GAP - x - buttonWidth(percent)) / 2;
+        int resetWidth = button(g, percent, resetX, y, mouseX, mouseY,
+                () -> viewport.resetZoom(canvasCenterX(), canvasCenterY()));
+        button(g, ZOOM_IN, plusX, y, mouseX, mouseY, () -> viewport.zoom(1, canvasCenterX(), canvasCenterY()));
+        g.pose().popPose();
+        if (inside(mouseX, mouseY, resetX, y, resetWidth, 14)) {
+            g.renderComponentTooltip(font(), List.of(Component.translatable("milequests.zoom.reset")), mouseX, mouseY);
+        }
+    }
+
     @SuppressWarnings("deprecation")
     private void edges(GuiGraphics g, Chapter chapter) {
+        int stroke = viewport.screenStroke(2);
         g.drawManaged(() -> {
             for (Quest quest : chapter.quests().values()) {
                 for (String dependency : quest.dependenciesView()) {
                     Quest from = chapter.quests().get(dependency);
                     if (from != null) {
                         int color = ClientState.progress.completed.contains(dependency) ? 0xFF4E9E4E : 0xFF5A5A62;
-                        GraphEdge.draw(nodeCenterX(from), nodeCenterY(from), nodeCenterX(quest), nodeCenterY(quest),
-                                SIDEBAR, TOP, width, height, (x1, y1, x2, y2) -> g.fill(x1, y1, x2, y2, color));
+                        GraphEdge.draw(viewport.screenX(nodeCenterX(from)), viewport.screenY(nodeCenterY(from)),
+                                viewport.screenX(nodeCenterX(quest)), viewport.screenY(nodeCenterY(quest)),
+                                stroke, SIDEBAR, TOP, width, height, (x1, y1, x2, y2) -> g.fill(x1, y1, x2, y2, color));
                     }
                 }
             }
@@ -330,8 +396,7 @@ final class QuestView extends View {
         button(g, next, right, 3, mouseX, mouseY, () -> {
             guideOpen = true;
             guideScroll = 0;
-            pressed = null;
-            panning = false;
+            gesture.cancel();
             clearHits();
         });
         Component heading = linking != null
@@ -732,6 +797,35 @@ final class QuestView extends View {
 
     // Input
 
+    static final class TreeGesture {
+        QuestDrag pressed;
+        boolean panning;
+
+        void start(QuestDrag press) {
+            pressed = press;
+            panning = press == null;
+        }
+
+        void cancel() {
+            pressed = null;
+            panning = false;
+        }
+    }
+
+    record QuestDrag(String id, double pressX, double pressY) {
+        boolean isClick(double x, double y) {
+            return Math.abs(x - pressX) < 4 && Math.abs(y - pressY) < 4;
+        }
+
+        long gridOffsetX(TreeViewport viewport, double x) {
+            return Math.round(viewport.worldDelta(x - pressX) / GRID);
+        }
+
+        long gridOffsetY(TreeViewport viewport, double y) {
+            return Math.round(viewport.worldDelta(y - pressY) / GRID);
+        }
+    }
+
     @Override
     public boolean mouseClicked(double x, double y, int button) {
         if (openQuest != null || menu != null || guideOpen) {
@@ -740,8 +834,11 @@ final class QuestView extends View {
         if (button == 0 && press(x, y)) {
             return true;
         }
+        if (chapter() != null && overZoom(x, y)) {
+            return true;
+        }
         Quest node = nodeAt(x, y);
-        boolean canvas = x >= SIDEBAR && y >= TOP;
+        boolean canvas = inCanvas(x, y);
         if (linking != null) {
             if (node != null && button == 0) {
                 toggleDependency(node.id());
@@ -753,14 +850,11 @@ final class QuestView extends View {
             }
         }
         if (button == 1 && editing) {
-            openMenu((int) x, (int) y, node);
+            openMenu(x, y, node);
             return true;
         }
         if (canvas && (button == 0 || button == 2)) {
-            pressed = button == 0 && node != null ? node.id() : null;
-            panning = pressed == null;
-            dragX = 0;
-            dragY = 0;
+            gesture.start(button == 0 && node != null ? new QuestDrag(node.id(), x, y) : null);
             return true;
         }
         return false;
@@ -768,39 +862,32 @@ final class QuestView extends View {
 
     @Override
     public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
-        if (panning) {
-            panX += dx;
-            panY += dy;
+        if (gesture.panning) {
+            viewport.pan(dx, dy);
             return true;
         }
-        if (pressed != null) {
-            dragX += dx;
-            dragY += dy;
-            return true;
-        }
-        return false;
+        return gesture.pressed != null;
     }
 
     @Override
     public boolean mouseReleased(double x, double y, int button) {
-        panning = false;
-        String id = pressed;
-        pressed = null;
-        Quest quest = id == null ? null : ClientState.book.quests().get(id);
+        QuestDrag drag = gesture.pressed;
+        gesture.cancel();
+        Quest quest = drag == null ? null : ClientState.book.quests().get(drag.id());
         if (quest == null) {
             return false;
         }
-        if (Math.abs(dragX) < 4 && Math.abs(dragY) < 4) {
+        if (drag.isClick(x, y)) {
             if (editing) {
                 editQuest(quest);
             } else {
-                openQuest = id;
+                openQuest = drag.id();
                 panelScroll = 0;
             }
         } else if (editing) {
             Map<String, Object> data = Maps.copy(quest.data());
-            data.put("x", quest.x() + Math.round(dragX / GRID));
-            data.put("y", quest.y() + Math.round(dragY / GRID));
+            data.put("x", quest.x() + drag.gridOffsetX(viewport, x));
+            data.put("y", quest.y() + drag.gridOffsetY(viewport, y));
             saveQuest(quest, quest.data(), data);
         }
         return true;
@@ -808,14 +895,20 @@ final class QuestView extends View {
 
     @Override
     public boolean scroll(double x, double y, double amount) {
-        if (guideOpen) {
+        if (menu != null) {
+            return true;
+        } else if (guideOpen) {
             guideScroll -= (int) (amount * 18);
         } else if (openQuest != null) {
             panelScroll -= (int) (amount * 16);
         } else if (x < SIDEBAR) {
             sidebarScroll -= (int) (amount * CHAPTER_ROW);
+        } else if (inCanvas(x, y) && chapter() != null) {
+            if (centred && gesture.pressed == null) {
+                viewport.zoom(amount, x, y);
+            }
         } else {
-            panY += amount * 16;
+            return false;
         }
         return true;
     }
@@ -848,7 +941,9 @@ final class QuestView extends View {
         return Math.max(0, Math.min(sidebarScroll, content - (sidebarBottom() - TOP)));
     }
 
-    private void openMenu(int x, int y, Quest node) {
+    private void openMenu(double mouseX, double mouseY, Quest node) {
+        int x = (int) mouseX;
+        int y = (int) mouseY;
         Menu next = new Menu(x, y);
         String locale = QuestText.locale();
         Component translate = Component.translatable("milequests.edit.translate", locale);
@@ -874,8 +969,8 @@ final class QuestView extends View {
                     .add(Component.translatable("milequests.edit.deleteChapter"),
                             () -> confirm(x, y, () -> ClientState.send("deleteChapter", "id", chapter.id())));
         } else if (chapter() != null) {
-            int gridX = (int) Math.round((x - panX) / GRID);
-            int gridY = (int) Math.round((y - panY) / GRID);
+            int gridX = (int) Math.round(viewport.worldX(mouseX) / GRID);
+            int gridY = (int) Math.round(viewport.worldY(mouseY) / GRID);
             next.add(Component.translatable("milequests.edit.newQuest"), () -> newQuest(gridX, gridY));
         } else {
             return;
