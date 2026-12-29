@@ -23,8 +23,10 @@ import java.util.function.Consumer;
  * open further forms on top of this one.
  */
 final class FormView extends View {
-    private static final int LABEL = 84;
-    private static final int ROW = 18;
+    private static final int TOP = 30;
+    private static final int FOOTER = 30;
+    private static final int INSET = 8;
+    private static final int ROW = 22;
 
     private final View parent;
     private final Component heading;
@@ -41,6 +43,7 @@ final class FormView extends View {
 
     private int left;
     private int formWidth;
+    private int labelWidth;
 
     FormView(View parent, Component heading, List<EntryType.Field> fields, Map<String, Object> data,
             Consumer<Map<String, Object>> save) {
@@ -61,35 +64,51 @@ final class FormView extends View {
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         clearHits();
         shown.clear();
-        formWidth = Math.min(320, width - 16);
+        formWidth = Math.min(352, width - 16);
         left = (width - formWidth) / 2;
-        int top = 26;
-        int bottom = height - 26;
+        labelWidth = Math.min(formWidth / 3, fields.stream()
+                .filter(field -> !isSection(field.kind()))
+                .mapToInt(field -> font().width(label(field.key())) + 10).max().orElse(0));
+        int bottom = height - FOOTER;
+        int body = Math.max(0, bottom - TOP);
         int mx = menu == null ? mouseX : -1;
         int my = menu == null ? mouseY : -1;
         g.fill(0, 0, width, height, 0xD0101014);
-        frame(g, left - 4, 4, formWidth + 8, height - 8, PANEL, EDGE);
-        text(g, heading, left + 4, 11, GOLD);
-        scroll = Math.max(0, Math.min(scroll, contentHeight - (bottom - top)));
+        frame(g, left, 4, formWidth, height - 8, PANEL, EDGE);
+        fitted(g, heading, left + INSET, 13, formWidth - 2 * INSET, GOLD);
+        g.fill(left + 1, TOP - 4, left + formWidth - 1, TOP - 3, EDGE);
+        scroll = Math.max(0, Math.min(scroll, contentHeight - body));
 
-        g.enableScissor(left - 3, top, left + formWidth + 3, bottom);
-        int y = top + 2 - scroll;
-        boolean visible = my >= top && my < bottom;
-        for (EntryType.Field field : fields) {
-            y = field(g, field, y, visible ? mx : -1, visible ? my : -1, partialTick);
+        if (body > 0) {
+            g.enableScissor(left + 1, TOP, left + formWidth - 1, bottom);
+            int y = TOP + 2 - scroll;
+            boolean visible = my >= TOP && my < bottom;
+            for (EntryType.Field field : fields) {
+                y = field(g, field, y, visible ? mx : -1, visible ? my : -1, partialTick);
+            }
+            contentHeight = y + scroll - TOP;
+            g.disableScissor();
+            if (contentHeight > body) {
+                int track = left + formWidth - 5;
+                int maxScroll = contentHeight - body;
+                int thumb = Math.min(body, Math.max(8, body * body / contentHeight));
+                int offset = Math.min(scroll, maxScroll) * (body - thumb) / maxScroll;
+                g.fill(track, TOP, track + 3, bottom, 0xFF101014);
+                g.fill(track, TOP + offset, track + 3, TOP + offset + thumb, MUTED);
+            }
         }
-        contentHeight = y + scroll - top;
-        g.disableScissor();
         // Scrolled-away buttons must not steal clicks from the footer.
-        hit(0, 0, width, top, () -> {
+        hit(0, 0, width, TOP, () -> {
         });
         hit(0, bottom, width, height - bottom, () -> {
         });
 
-        int x = left + 4;
-        x += button(g, Component.translatable("milequests.edit.save"), x, height - 21, mx, my, this::saveAndClose) + 4;
-        button(g, Component.translatable("milequests.edit.cancel"), x, height - 21, mx, my,
-                () -> ClientState.show(parent));
+        g.fill(left + 1, bottom + 2, left + formWidth - 1, bottom + 3, EDGE);
+        Component cancel = Component.translatable("milequests.edit.cancel");
+        Component saveLabel = Component.translatable("milequests.edit.save");
+        int cancelX = left + formWidth - INSET - buttonWidth(cancel);
+        button(g, saveLabel, cancelX - buttonWidth(saveLabel) - 4, height - 22, mx, my, this::saveAndClose);
+        button(g, cancel, cancelX, height - 22, mx, my, () -> ClientState.show(parent));
         if (menu != null) {
             menu(g, menu, mouseX, mouseY, () -> menu = null);
         }
@@ -124,6 +143,11 @@ final class FormView extends View {
         return Component.translatable("milequests.field." + key);
     }
 
+    private static boolean isSection(EntryType.Kind kind) {
+        return kind == EntryType.Kind.LINES || kind == EntryType.Kind.TASKS
+                || kind == EntryType.Kind.QUEST_REWARDS || kind == EntryType.Kind.REWARDS;
+    }
+
     private double decimal(EntryType.Field field) {
         double fallback = ((Number) field.initial()).doubleValue();
         return Quest.clampSize(Maps.decimal(data, field.key(), fallback));
@@ -135,10 +159,18 @@ final class FormView extends View {
 
     private int field(GuiGraphics g, EntryType.Field field, int y, int mouseX, int mouseY, float partialTick) {
         String key = field.key();
-        int x = left + 4;
-        int inputX = x + LABEL;
-        int inputWidth = formWidth - LABEL - 8;
-        fitted(g, label(key), x, y + 4, LABEL - 4, MUTED);
+        int x = left + INSET;
+        int end = left + formWidth - INSET;
+        boolean section = isSection(field.kind());
+        int inputX = section ? x : x + labelWidth;
+        int inputWidth = end - inputX;
+        if (section) {
+            g.fill(x, y + 2, end, y + 3, EDGE);
+            fitted(g, label(key), x, y + 7, inputWidth, GOLD);
+            y += 19;
+        } else {
+            fitted(g, label(key), x, y + 4, labelWidth - 5, MUTED);
+        }
         switch (field.kind()) {
             case TEXT -> {
                 box(g, key, inputX, y, inputWidth, Maps.str(data, key),
@@ -187,19 +219,8 @@ final class FormView extends View {
                 hit(inputX, top, inputWidth, 14, () -> chapterParentMenu(key, inputX, top + 14, 0));
                 return y + ROW;
             }
-            case ITEM -> {
-                Component held = Component.translatable("milequests.edit.held");
-                int boxWidth = inputWidth - buttonWidth(held) - 24;
-                box(g, key, inputX, y, boxWidth, Maps.str(data, key),
-                        value -> data.put(key, value.trim()), mouseX, mouseY, partialTick);
-                icon(g, GameObjects.stack(Maps.str(data, key)), inputX + boxWidth + 4, y);
-                button(g, held, inputX + boxWidth + 24, y + 1, mouseX, mouseY, () -> {
-                    LocalPlayer player = Minecraft.getInstance().player;
-                    if (player != null && !player.getMainHandItem().isEmpty()) {
-                        data.put(key, BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()).toString());
-                        boxes.remove(key);
-                    }
-                });
+            case ITEM, ENTITY, DIMENSION, STAT -> {
+                registryField(g, field, inputX, y, inputWidth, mouseX, mouseY);
                 return y + ROW;
             }
             case POSITION -> {
@@ -228,6 +249,40 @@ final class FormView extends View {
                 return entries(g, key, EntryType.SUB_REWARDS, y, mouseX, mouseY);
             }
             default -> throw new IllegalStateException(field.kind().name());
+        }
+    }
+
+    private void registryField(GuiGraphics g, EntryType.Field field, int x, int y, int width, int mouseX, int mouseY) {
+        String key = field.key();
+        String value = Maps.str(data, key);
+        boolean item = field.kind() == EntryType.Kind.ITEM;
+        Component held = Component.translatable("milequests.edit.held");
+        int pickerWidth = item ? width - buttonWidth(held) - 4 : width;
+        boolean hovered = inside(mouseX, mouseY, x, y, pickerWidth, 16);
+        frame(g, x, y, pickerWidth, 16, hovered ? 0xFF50567A : PANEL, EDGE);
+        Component caption = value.isEmpty() ? Component.translatable("milequests.picker.choose") : Component.literal(value);
+        int textX = x + 5;
+        if (item) {
+            var stack = GameObjects.stack(value);
+            if (!stack.isEmpty()) {
+                icon(g, stack, x + 2, y);
+                textX += 17;
+                if (!value.startsWith("#")) {
+                    caption = stack.getHoverName();
+                }
+            }
+        }
+        fitted(g, caption, textX, y + 4, x + pickerWidth - textX - 11, value.isEmpty() ? MUTED : TEXT);
+        text(g, Component.literal("…"), x + pickerWidth - 10, y + 4, TEXT);
+        hit(x, y, pickerWidth, 16, () -> ClientState.show(
+                new RegistryPicker(this, label(key), field.kind(), value, selected -> data.put(key, selected))));
+        if (item) {
+            button(g, held, x + pickerWidth + 4, y + 1, mouseX, mouseY, () -> {
+                LocalPlayer player = Minecraft.getInstance().player;
+                if (player != null && !player.getMainHandItem().isEmpty()) {
+                    data.put(key, BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()).toString());
+                }
+            });
         }
     }
 
@@ -269,7 +324,7 @@ final class FormView extends View {
         box.setY(y);
         box.setWidth(width);
         box.render(g, mouseX, mouseY, partialTick);
-        if (y + 16 > 26 && y < height - 26) {
+        if (y + 16 > TOP && y < height - FOOTER) {
             shown.add(box);
         }
     }
@@ -302,8 +357,8 @@ final class FormView extends View {
     private int entries(GuiGraphics g, String key, Map<String, EntryType> types, int y, int mouseX, int mouseY) {
         boolean tasks = types == EntryType.TASKS;
         List<Map<String, Object>> entries = Maps.maps(data, key);
-        int x = left + LABEL + 4;
-        int end = left + formWidth - 4;
+        int x = left + INSET;
+        int end = left + formWidth - INSET;
         for (int i = 0; i < entries.size(); i++) {
             int index = i;
             Map<String, Object> entry = entries.get(i);
@@ -324,7 +379,7 @@ final class FormView extends View {
             });
             y += ROW;
         }
-        button(g, Component.translatable("milequests.edit.add"), x, y + 1, mouseX, mouseY, () -> {
+        button(g, Component.translatable("milequests.edit.add." + key), x, y + 1, mouseX, mouseY, () -> {
             Menu next = new Menu(x, mouseY);
             types.values().forEach(type -> next.add(Component.translatable("milequests.type." + type.name()),
                     () -> openEntry(key, type, type.create(), -1)));
@@ -354,7 +409,7 @@ final class FormView extends View {
         boolean onBox = false;
         if (menu == null) {
             for (EditBox box : boxes.values()) {
-                boolean over = shown.contains(box) && y >= 26 && y < height - 26
+                boolean over = shown.contains(box) && y >= TOP && y < height - FOOTER
                         && inside(x, y, box.getX(), box.getY(), box.getWidth(), 16);
                 box.setFocused(over);
                 if (over) {
@@ -368,7 +423,9 @@ final class FormView extends View {
 
     @Override
     public boolean scroll(double x, double y, double amount) {
-        scroll -= (int) (amount * ROW);
+        if (menu == null) {
+            scroll -= (int) (amount * ROW);
+        }
         return true;
     }
 
@@ -377,7 +434,7 @@ final class FormView extends View {
         if (key == GLFW.GLFW_KEY_ESCAPE) {
             return false;
         }
-        for (EditBox box : boxes.values()) {
+        for (EditBox box : shown) {
             if (box.isFocused()) {
                 box.keyPressed(key, scanCode, modifiers);
                 return true;
@@ -388,7 +445,7 @@ final class FormView extends View {
 
     @Override
     public boolean charTyped(char character, int modifiers) {
-        for (EditBox box : boxes.values()) {
+        for (EditBox box : shown) {
             if (box.isFocused()) {
                 return box.charTyped(character, modifiers);
             }
