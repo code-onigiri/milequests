@@ -64,6 +64,9 @@ public final class QuestServer {
     private final ProgressData data;
     private final Map<String, Messages.Decoder> decoders = new HashMap<>();
     private final Set<String> outdated = new HashSet<>();
+    private final BookSync bookSync = new BookSync();
+    private final Map<UUID, Boolean> progressPermissions = new HashMap<>();
+    private List<KillTasks> killTasks;
     private boolean unsaved;
     private int ticks;
 
@@ -76,7 +79,7 @@ public final class QuestServer {
         this.progressFile = server.getWorldPath(new LevelResource(MileQuests.MOD_ID)).resolve("progress.json");
         this.data = loadProgress(progressFile);
         store.reload();
-        logErrors();
+        refreshBookState();
     }
 
     private static ProgressData loadProgress(Path file) {
@@ -104,13 +107,18 @@ public final class QuestServer {
         }
     }
 
+    public void stop() {
+        save();
+        bookSync.clear();
+        progressPermissions.clear();
+    }
+
     public void tick() {
         ticks++;
-        if (ticks % 40 == 0 && store.reloadIfChanged()) {
+        if (ticks % 40 == 10 && store.reloadIfChanged()) {
             bookChanged();
         }
         if (ticks % 20 == 0) {
-            decoders.keySet().removeIf(id -> server.getPlayerList().getPlayer(UUID.fromString(id)) == null);
             server.getPlayerList().getPlayers().forEach(this::detect);
         }
         if (ticks % 600 == 0) {
@@ -127,20 +135,29 @@ public final class QuestServer {
     }
 
     public void join(ServerPlayer player) {
-        decoders.remove(player.getStringUUID());
+        logout(player);
         sendBook(player);
         sendProgress(player);
     }
 
+    public void logout(ServerPlayer player) {
+        bookSync.forget(player.getUUID());
+        progressPermissions.remove(player.getUUID());
+        decoders.remove(player.getStringUUID());
+        outdated.remove(player.getStringUUID());
+    }
+
     private void bookChanged() {
-        logErrors();
+        refreshBookState();
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             sendBook(player);
             outdated.add(player.getStringUUID());
         }
     }
 
-    private void logErrors() {
+    private void refreshBookState() {
+        killTasks = KillTasks.index(store.book());
+        bookSync.update(store.book(), store.errors());
         store.errors().forEach(error -> MileQuests.LOGGER.warn("Quest file not loaded: {}", error));
     }
 
@@ -149,30 +166,45 @@ public final class QuestServer {
     }
 
     private void sendBook(ServerPlayer player) {
-        Map<String, Object> message = Messages.of("book");
-        message.putAll(store.book().toMap());
-        if (canEdit(player)) {
-            message.put("errors", store.errors());
+        UUID id = player.getUUID();
+        boolean editor = canEdit(player);
+        bookSync.send(id, editor, chunk -> sender.accept(player, chunk));
+        if (!editor && Boolean.TRUE.equals(progressPermissions.get(id))) {
+            progressPermissions.remove(id);
         }
-        send(player, message);
     }
 
     private void sendProgress(ServerPlayer player) {
         String id = player.getStringUUID();
+        UUID uuid = player.getUUID();
+        boolean editor = canEdit(player);
         Progress progress = data.progressOf(id);
         Set<String> claimed = QuestEngine.claimedRewards(store.book(), progress, data.claimedBy(id));
         ProgressData.Team team = data.teamOf(id);
-        send(player, Messages.of("progress",
+        Map<String, Object> message = Messages.of("progress",
                 "tasks", progress.tasks,
                 "completed", List.copyOf(progress.completed),
                 "claimed", List.copyOf(claimed),
                 "team", team == null ? "" : team.name,
-                "canEdit", canEdit(player)));
+                "canEdit", editor);
+        if (editor && !Boolean.TRUE.equals(progressPermissions.get(uuid)) && !store.errors().isEmpty()) {
+            message.put("errors", store.errors());
+        }
+        send(player, message);
+        progressPermissions.put(uuid, editor);
     }
 
     public void open(ServerPlayer player) {
-        sendBook(player);
-        sendProgress(player);
+        UUID id = player.getUUID();
+        boolean needsBook = !bookSync.isCurrent(id);
+        if (needsBook) {
+            sendBook(player);
+        }
+        if (needsBook || outdated.contains(player.getStringUUID())
+                || !Boolean.valueOf(canEdit(player)).equals(progressPermissions.get(id))) {
+            sendProgress(player);
+            outdated.remove(player.getStringUUID());
+        }
         send(player, Messages.of("open"));
     }
 
@@ -187,14 +219,19 @@ public final class QuestServer {
             return;
         }
         Progress progress = data.progressOf(player.getStringUUID());
+        Map<String, Long> itemCounts = new HashMap<>();
         boolean changed = false;
         for (Quest quest : store.book().quests().values()) {
             if (!QuestEngine.isActive(progress, quest)) {
                 continue;
             }
-            for (Map<String, Object> task : quest.tasks()) {
+            for (Map<String, Object> task : quest.tasksView()) {
+                if (QuestEngine.value(progress, quest, task) >= QuestEngine.required(task)) {
+                    continue;
+                }
                 long value = switch (Maps.str(task, "type")) {
-                    case "item" -> Maps.bool(task, "consume") ? 0 : countItems(player, Maps.str(task, "item"));
+                    case "item" -> Maps.bool(task, "consume") ? 0
+                            : itemCounts.computeIfAbsent(Maps.str(task, "item"), spec -> countItems(player, spec));
                     case "dimension" -> inDimension(player, task) ? 1 : 0;
                     case "location" -> atLocation(player, task) ? 1 : 0;
                     case "stat" -> stat(player, Maps.str(task, "stat"));
@@ -207,20 +244,26 @@ public final class QuestServer {
     }
 
     public void kill(ServerPlayer player, LivingEntity entity) {
+        if (killTasks.isEmpty()) {
+            return;
+        }
         Progress progress = data.progressOf(player.getStringUUID());
         boolean changed = false;
-        for (Quest quest : store.book().quests().values()) {
+        for (KillTasks entry : killTasks) {
+            Quest quest = entry.quest();
             if (!QuestEngine.isActive(progress, quest)) {
                 continue;
             }
-            for (Map<String, Object> task : quest.tasks()) {
-                if (Maps.str(task, "type").equals("kill")
-                        && GameObjects.matches(entity.getType(), Maps.str(task, "entity"))) {
-                    changed |= QuestEngine.raise(progress, quest, task, QuestEngine.value(progress, quest, task) + 1);
+            for (Map<String, Object> task : entry.tasks()) {
+                long current = QuestEngine.value(progress, quest, task);
+                if (current < QuestEngine.required(task) && GameObjects.matches(entity.getType(), Maps.str(task, "entity"))) {
+                    changed |= QuestEngine.raise(progress, quest, task, current + 1);
                 }
             }
         }
-        update(player, progress, changed);
+        if (changed) {
+            update(player, progress, true);
+        }
     }
 
     /** Completes what can be completed and marks everyone who shares this progress for a resync. */
@@ -260,7 +303,7 @@ public final class QuestServer {
     }
 
     private static boolean inDimension(ServerPlayer player, Map<String, Object> task) {
-        return player.level().dimension().location().equals(ResourceLocation.tryParse(Maps.str(task, "dimension")));
+        return player.level().dimension().location().equals(GameObjects.id(Maps.str(task, "dimension")));
     }
 
     private static boolean atLocation(ServerPlayer player, Map<String, Object> task) {
@@ -275,13 +318,13 @@ public final class QuestServer {
     private static long stat(ServerPlayer player, String spec) {
         int slash = spec.indexOf('/');
         if (slash > 0) {
-            ResourceLocation typeId = ResourceLocation.tryParse(spec.substring(0, slash));
+            ResourceLocation typeId = GameObjects.id(spec.substring(0, slash));
             StatType<?> type = typeId == null ? null : BuiltInRegistries.STAT_TYPE.get(typeId);
             if (type != null) {
-                return stat(player, type, ResourceLocation.tryParse(spec.substring(slash + 1)));
+                return stat(player, type, GameObjects.id(spec.substring(slash + 1)));
             }
         }
-        return stat(player, Stats.CUSTOM, ResourceLocation.tryParse(spec));
+        return stat(player, Stats.CUSTOM, GameObjects.id(spec));
     }
 
     private static <T> long stat(ServerPlayer player, StatType<T> type, ResourceLocation id) {
@@ -328,7 +371,7 @@ public final class QuestServer {
         if (quest == null || !QuestEngine.isActive(progress, quest)) {
             return;
         }
-        Map<String, Object> task = entry(quest.tasks(), Maps.str(message, "task"));
+        Map<String, Object> task = entry(quest.tasksView(), Maps.str(message, "task"));
         if (task == null || !Maps.str(task, "type").equals("item") || !Maps.bool(task, "consume")) {
             return;
         }
@@ -351,7 +394,7 @@ public final class QuestServer {
         if (quest == null || !QuestEngine.isActive(progress, quest)) {
             return;
         }
-        Map<String, Object> task = entry(quest.tasks(), Maps.str(message, "task"));
+        Map<String, Object> task = entry(quest.tasksView(), Maps.str(message, "task"));
         if (task != null && Maps.str(task, "type").equals("checkbox")) {
             update(player, progress, QuestEngine.raise(progress, quest, task, 1));
         }
@@ -364,7 +407,7 @@ public final class QuestServer {
         }
         String id = player.getStringUUID();
         Progress progress = data.progressOf(id);
-        Map<String, Object> reward = entry(quest.rewards(), Maps.str(message, "reward"));
+        Map<String, Object> reward = entry(quest.rewardsView(), Maps.str(message, "reward"));
         if (reward == null || !QuestEngine.canClaim(progress, data.claimedBy(id), quest, reward)) {
             return;
         }

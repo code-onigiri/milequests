@@ -32,7 +32,7 @@ public final class NextGuide {
             ToLongFunction<String> inventoryCount, ToLongFunction<String> submitCount) {
         Map<String, Integer> dependents = new HashMap<>();
         for (Quest quest : book.quests().values()) {
-            for (String dependency : new HashSet<>(quest.dependencies())) {
+            for (String dependency : new HashSet<>(quest.dependenciesView())) {
                 dependents.merge(dependency, 1, Integer::sum);
             }
         }
@@ -40,8 +40,8 @@ public final class NextGuide {
         for (Quest quest : book.quests().values()) {
             int unlocks = dependents.getOrDefault(quest.id(), 0);
             if (progress.completed.contains(quest.id())) {
-                if (quest.rewards().stream().anyMatch(reward -> QuestEngine.canClaim(progress, claimed, quest, reward))) {
-                    int tasks = quest.tasks().size();
+                if (quest.rewardsView().stream().anyMatch(reward -> QuestEngine.canClaim(progress, claimed, quest, reward))) {
+                    int tasks = quest.tasksView().size();
                     suggestions.add(new Suggestion(quest, Kind.CLAIM_REWARD, tasks, tasks, null, 0, 0, unlocks));
                 }
             } else if (QuestEngine.isActive(progress, quest)) {
@@ -58,7 +58,7 @@ public final class NextGuide {
 
     private static Suggestion active(Quest quest, Progress progress, ToLongFunction<String> inventoryCount,
             ToLongFunction<String> submitCount, int unlocks) {
-        List<Map<String, Object>> tasks = quest.tasks();
+        List<Map<String, Object>> tasks = quest.tasksView();
         Map<String, Long> remainingToSubmit = new HashMap<>();
         int done = 0;
         boolean ready = true;

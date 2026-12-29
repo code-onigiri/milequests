@@ -192,7 +192,7 @@ final class FormView extends View {
                 int boxWidth = inputWidth - buttonWidth(held) - 24;
                 box(g, key, inputX, y, boxWidth, Maps.str(data, key),
                         value -> data.put(key, value.trim()), mouseX, mouseY, partialTick);
-                icon(g, GameObjects.stack(Maps.str(data, key)), inputX + boxWidth + 4, y);
+                icon(g, GameObjects.icon(Maps.str(data, key)), inputX + boxWidth + 4, y);
                 button(g, held, inputX + boxWidth + 24, y + 1, mouseX, mouseY, () -> {
                     LocalPlayer player = Minecraft.getInstance().player;
                     if (player != null && !player.getMainHandItem().isEmpty()) {

@@ -139,7 +139,7 @@ public final class QuestBook {
             }
             Quest dependency = quests.get(next);
             if (dependency != null && seen.add(next)) {
-                open.addAll(dependency.dependencies());
+                open.addAll(dependency.dependenciesView());
             }
         }
         return false;
