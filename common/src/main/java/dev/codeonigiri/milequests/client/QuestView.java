@@ -54,10 +54,8 @@ final class QuestView extends View {
     private boolean guideOpen;
     private int guideScroll;
 
-    private String pressed;
+    private QuestDrag pressed;
     private boolean panning;
-    private double dragX;
-    private double dragY;
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
@@ -689,6 +687,20 @@ final class QuestView extends View {
 
     // Input
 
+    record QuestDrag(String id, double pressX, double pressY) {
+        boolean isClick(double x, double y) {
+            return Math.abs(x - pressX) < 4 && Math.abs(y - pressY) < 4;
+        }
+
+        long gridOffsetX(TreeViewport viewport, double x) {
+            return Math.round(viewport.worldDelta(x - pressX) / GRID);
+        }
+
+        long gridOffsetY(TreeViewport viewport, double y) {
+            return Math.round(viewport.worldDelta(y - pressY) / GRID);
+        }
+    }
+
     @Override
     public boolean mouseClicked(double x, double y, int button) {
         if (openQuest != null || menu != null || guideOpen) {
@@ -717,10 +729,8 @@ final class QuestView extends View {
             return true;
         }
         if (canvas && (button == 0 || button == 2)) {
-            pressed = button == 0 && node != null ? node.id() : null;
+            pressed = button == 0 && node != null ? new QuestDrag(node.id(), x, y) : null;
             panning = pressed == null;
-            dragX = 0;
-            dragY = 0;
             return true;
         }
         return false;
@@ -732,34 +742,29 @@ final class QuestView extends View {
             viewport.pan(dx, dy);
             return true;
         }
-        if (pressed != null) {
-            dragX += dx;
-            dragY += dy;
-            return true;
-        }
-        return false;
+        return pressed != null;
     }
 
     @Override
     public boolean mouseReleased(double x, double y, int button) {
         panning = false;
-        String id = pressed;
+        QuestDrag drag = pressed;
         pressed = null;
-        Quest quest = id == null ? null : ClientState.book.quests().get(id);
+        Quest quest = drag == null ? null : ClientState.book.quests().get(drag.id());
         if (quest == null) {
             return false;
         }
-        if (Math.abs(dragX) < 4 && Math.abs(dragY) < 4) {
+        if (drag.isClick(x, y)) {
             if (editing) {
                 editQuest(quest);
             } else {
-                openQuest = id;
+                openQuest = drag.id();
                 panelScroll = 0;
             }
         } else if (editing) {
             Map<String, Object> data = Maps.copy(quest.data());
-            data.put("x", quest.x() + Math.round(viewport.worldDelta(dragX) / GRID));
-            data.put("y", quest.y() + Math.round(viewport.worldDelta(dragY) / GRID));
+            data.put("x", quest.x() + drag.gridOffsetX(viewport, x));
+            data.put("y", quest.y() + drag.gridOffsetY(viewport, y));
             saveQuest(quest, quest.data(), data);
         }
         return true;
