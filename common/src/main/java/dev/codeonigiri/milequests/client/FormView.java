@@ -275,7 +275,8 @@ final class FormView extends View {
         fitted(g, caption, textX, y + 4, x + pickerWidth - textX - 11, value.isEmpty() ? MUTED : TEXT);
         text(g, Component.literal("…"), x + pickerWidth - 10, y + 4, TEXT);
         hit(x, y, pickerWidth, 16, () -> ClientState.show(
-                new RegistryPicker(this, label(key), field.kind(), value, selected -> data.put(key, selected))));
+                new RegistryPicker(this, label(key), field.kind(), value, key.equals("icon"),
+                        selected -> data.put(key, selected))));
         if (item) {
             button(g, held, x + pickerWidth + 4, y + 1, mouseX, mouseY, () -> {
                 LocalPlayer player = Minecraft.getInstance().player;

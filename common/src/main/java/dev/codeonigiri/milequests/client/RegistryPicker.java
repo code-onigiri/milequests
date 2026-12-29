@@ -33,6 +33,7 @@ final class RegistryPicker extends View {
     private final View parent;
     private final Component title;
     private final String current;
+    private final boolean allowClear;
     private final Consumer<String> select;
     private final List<Choice> choices;
     private final EditBox search;
@@ -40,10 +41,12 @@ final class RegistryPicker extends View {
     private int first;
     private int selected = -1;
 
-    RegistryPicker(View parent, Component title, EntryType.Kind kind, String current, Consumer<String> select) {
+    RegistryPicker(View parent, Component title, EntryType.Kind kind, String current, boolean allowClear,
+            Consumer<String> select) {
         this.parent = parent;
         this.title = title;
         this.current = current;
+        this.allowClear = allowClear;
         this.select = select;
         choices = choices(kind);
         results = choices;
@@ -187,7 +190,7 @@ final class RegistryPicker extends View {
         int cancelX = x + inner - buttonWidth(cancel);
         button(g, cancel, cancelX, height - 19, mouseX, mouseY, this::back);
         String typed = search.getValue().strip();
-        if (!typed.isEmpty() || !current.isEmpty()) {
+        if (!typed.isEmpty() || (allowClear && !current.isEmpty())) {
             button(g, message(typed.isEmpty() ? "clear" : "manual"), x, height - 19, mouseX, mouseY, () -> choose(typed));
         }
     }
