@@ -34,6 +34,20 @@ class KillTasksTest {
     }
 
     @Test
+    void indexesRemappedEntityIdsUnderTheirCurrentKey() {
+        String oldId = "example:old_mob";
+        String currentId = "example:mob";
+        Quest quest = Quest.of("quest", "chapter", Map.of("tasks", List.of(
+                Map.of("type", "kill", "entity", oldId),
+                Map.of("type", "kill", "entity", currentId))));
+
+        KillTasks<String> indexed = KillTasks.index(book(quest), spec -> oldId.equals(spec) ? currentId : spec);
+
+        assertEquals(quest.tasksView(), matching(indexed, currentId, "").stream().map(KillTasks.Task::data).toList());
+        assertTrue(matching(indexed, oldId, "").isEmpty());
+    }
+
+    @Test
     void skipsEmptyAndNonKillBooksAndDoesNotKeepOldEntries() {
         assertTrue(KillTasks.index(new QuestBook(), spec -> spec).isEmpty());
         Quest quest = Quest.of("quest", "chapter", Map.of("tasks", List.of(Map.of("type", "kill"))));

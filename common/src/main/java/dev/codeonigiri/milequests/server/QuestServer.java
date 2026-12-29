@@ -67,6 +67,7 @@ public final class QuestServer {
     private final Map<UUID, Boolean> progressPermissions = new HashMap<>();
     private List<AutomaticTasks<ResourceLocation>> automaticTasks;
     private KillTasks<ResourceLocation> killTasks;
+    private int killTasksRegistryGeneration;
     private boolean unsaved;
     private int ticks;
 
@@ -161,9 +162,14 @@ public final class QuestServer {
 
     private void refreshBookState() {
         automaticTasks = AutomaticTasks.index(store.book(), GameObjects::id);
-        killTasks = KillTasks.index(store.book(), GameObjects::id);
+        refreshKillTasks(GameObjects.registryGeneration());
         bookSync.update(store.book(), store.errors());
         store.errors().forEach(error -> MileQuests.LOGGER.warn("Quest file not loaded: {}", error));
+    }
+
+    private void refreshKillTasks(int registryGeneration) {
+        killTasks = KillTasks.index(store.book(), GameObjects::entityKey);
+        killTasksRegistryGeneration = registryGeneration;
     }
 
     private void send(ServerPlayer player, Map<String, Object> message) {
@@ -259,6 +265,10 @@ public final class QuestServer {
     }
 
     public void kill(ServerPlayer player, LivingEntity entity) {
+        int registryGeneration = GameObjects.registryGeneration();
+        if (killTasksRegistryGeneration != registryGeneration) {
+            refreshKillTasks(registryGeneration);
+        }
         if (killTasks.isEmpty()) {
             return;
         }

@@ -81,6 +81,12 @@ public final class GameObjects {
         return entitySpec(spec).type();
     }
 
+    public static ResourceLocation entityKey(String spec) {
+        EntityType<?> type = entity(spec);
+        ResourceLocation key = type == null ? null : BuiltInRegistries.ENTITY_TYPE.getKey(type);
+        return key == null ? id(spec) : key;
+    }
+
     public static synchronized ItemSpec itemSpec(String spec) {
         return ITEM_SPECS.computeIfAbsent(spec, key -> {
             boolean tagged = key.startsWith("#");
