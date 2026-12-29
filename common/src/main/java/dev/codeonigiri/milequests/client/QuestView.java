@@ -853,10 +853,14 @@ final class QuestView extends View {
         }
         Map<String, Component> parents = new LinkedHashMap<>();
         parents.put("", Component.translatable("milequests.edit.topLevel"));
+        Map<String, String> paths = new HashMap<>();
         for (ChapterEntry entry : ClientState.book.chapterTree(Set.of())) {
             Chapter parent = entry.chapter();
+            String title = QuestText.chapter(parent).getString();
+            String path = entry.depth() == 0 ? title : paths.get(parent.parent()) + " / " + title;
+            paths.put(parent.id(), path);
             if (Ids.isValid(parent.id()) && !ClientState.book.createsChapterCycle(id, parent.id())) {
-                parents.put(parent.id(), QuestText.chapter(parent));
+                parents.put(parent.id(), Component.literal(path));
             }
         }
         List<EntryType.Field> fields = List.of(
