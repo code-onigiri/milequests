@@ -166,8 +166,11 @@ public final class QuestServer {
     }
 
     private void sendBook(ServerPlayer player) {
+        sendBook(player, canEdit(player));
+    }
+
+    private void sendBook(ServerPlayer player, boolean editor) {
         UUID id = player.getUUID();
-        boolean editor = canEdit(player);
         bookSync.send(id, editor, chunk -> sender.accept(player, chunk));
         if (!editor && Boolean.TRUE.equals(progressPermissions.get(id))) {
             progressPermissions.remove(id);
@@ -196,12 +199,13 @@ public final class QuestServer {
 
     public void open(ServerPlayer player) {
         UUID id = player.getUUID();
-        boolean needsBook = !bookSync.isCurrent(id);
+        boolean editor = canEdit(player);
+        boolean needsBook = bookSync.needsSync(id, editor);
         if (needsBook) {
-            sendBook(player);
+            sendBook(player, editor);
         }
         if (needsBook || outdated.contains(player.getStringUUID())
-                || !Boolean.valueOf(canEdit(player)).equals(progressPermissions.get(id))) {
+                || !Boolean.valueOf(editor).equals(progressPermissions.get(id))) {
             sendProgress(player);
             outdated.remove(player.getStringUUID());
         }

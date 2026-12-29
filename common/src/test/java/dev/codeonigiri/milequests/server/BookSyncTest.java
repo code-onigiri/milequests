@@ -24,19 +24,36 @@ class BookSyncTest {
         UUID second = new UUID(0, 2);
         sync.update(new QuestBook(), List.of());
 
-        assertFalse(sync.isCurrent(first));
+        assertTrue(sync.needsSync(first, false));
         sync.send(first, false, ignored -> {});
-        assertTrue(sync.isCurrent(first));
-        assertFalse(sync.isCurrent(second));
+        assertFalse(sync.needsSync(first, false));
+        assertTrue(sync.needsSync(second, false));
         sync.update(new QuestBook(), List.of());
-        assertFalse(sync.isCurrent(first));
+        assertTrue(sync.needsSync(first, false));
         sync.send(first, true, ignored -> {});
         sync.send(second, false, ignored -> {});
         sync.forget(first);
-        assertFalse(sync.isCurrent(first));
-        assertTrue(sync.isCurrent(second));
+        assertTrue(sync.needsSync(first, true));
+        assertFalse(sync.needsSync(second, false));
         sync.clear();
-        assertFalse(sync.isCurrent(second));
+        assertTrue(sync.needsSync(second, false));
+    }
+
+    @Test
+    void resendsTheCurrentRevisionWhenEditPermissionChanges() {
+        BookSync sync = new BookSync();
+        UUID player = new UUID(0, 1);
+        sync.update(new QuestBook(), List.of("bad quest"));
+        assertFalse(decode(payload(sync, player, false)).containsKey("errors"));
+        assertFalse(sync.needsSync(player, false));
+
+        assertTrue(sync.needsSync(player, true));
+        assertEquals(List.of("bad quest"), decode(payload(sync, player, true)).get("errors"));
+        assertFalse(sync.needsSync(player, true));
+
+        assertTrue(sync.needsSync(player, false));
+        assertFalse(decode(payload(sync, player, false)).containsKey("errors"));
+        assertFalse(sync.needsSync(player, false));
     }
 
     @Test
@@ -66,7 +83,7 @@ class BookSyncTest {
         assertThrows(IllegalStateException.class, () -> sync.send(player, false, ignored -> {
             throw new IllegalStateException("could not send");
         }));
-        assertFalse(sync.isCurrent(player));
+        assertTrue(sync.needsSync(player, false));
     }
 
     private static byte[] payload(BookSync sync, UUID player, boolean editor) {

@@ -10,7 +10,10 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 final class BookSync {
-    private final Map<UUID, Long> sentRevisions = new HashMap<>();
+    private record SyncedBook(long revision, boolean editor) {
+    }
+
+    private final Map<UUID, SyncedBook> sentBooks = new HashMap<>();
     private long bookRevision;
     private QuestBook book;
     private List<String> errors;
@@ -25,21 +28,22 @@ final class BookSync {
         editorPayload = null;
     }
 
-    boolean isCurrent(UUID player) {
-        return sentRevisions.getOrDefault(player, -1L) == bookRevision;
+    boolean needsSync(UUID player, boolean editor) {
+        SyncedBook sent = sentBooks.get(player);
+        return sent == null || sent.revision() != bookRevision || sent.editor() != editor;
     }
 
     void send(UUID player, boolean editor, Consumer<byte[]> sender) {
         payload(editor).forEach(sender);
-        sentRevisions.put(player, bookRevision);
+        sentBooks.put(player, new SyncedBook(bookRevision, editor));
     }
 
     void forget(UUID player) {
-        sentRevisions.remove(player);
+        sentBooks.remove(player);
     }
 
     void clear() {
-        sentRevisions.clear();
+        sentBooks.clear();
     }
 
     private List<byte[]> payload(boolean editor) {
