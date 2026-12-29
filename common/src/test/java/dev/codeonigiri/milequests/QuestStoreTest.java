@@ -2,6 +2,7 @@ package dev.codeonigiri.milequests;
 
 import dev.codeonigiri.milequests.data.EntryType;
 import dev.codeonigiri.milequests.data.Maps;
+import dev.codeonigiri.milequests.data.Quest;
 import dev.codeonigiri.milequests.data.QuestBook;
 import dev.codeonigiri.milequests.data.QuestStore;
 import dev.codeonigiri.milequests.data.Toml;
@@ -63,6 +64,51 @@ class QuestStoreTest {
         assertTrue(written.startsWith("title = \"Wood \\\"first\\\"\"\nx = 1\ny = -2\ndependencies = [\n    \"a\",\n]\n"));
         assertTrue(written.contains("custom_key = \"kept\""));
         assertTrue(written.contains("[[rewards.entries]]"));
+    }
+
+    @Test
+    void questAppearanceHasDefaultsAndBounds() {
+        Quest missing = Quest.of("q", "c", Map.of());
+        assertEquals("square", missing.shape());
+        assertEquals(1.0, missing.size());
+        for (String shape : List.of("square", "rsquare", "circle", "diamond", "pentagon", "hexagon", "octagon")) {
+            Quest custom = Quest.of("q", "c", Map.of("shape", shape, "size", 1.75));
+            assertEquals(shape, custom.shape());
+            assertEquals(1.75, custom.size());
+        }
+        assertEquals("square", Quest.of("q", "c", Map.of("shape", " ")).shape());
+        assertEquals("square", Quest.of("q", "c", Map.of("shape", "star")).shape());
+        assertEquals(0.5, Quest.of("q", "c", Map.of("size", 0.2)).size());
+        assertEquals(3.0, Quest.of("q", "c", Map.of("size", 6L)).size());
+        assertEquals(1.0, Quest.of("q", "c", Map.of("size", "2")).size());
+        assertEquals(1.0, Quest.of("q", "c", Map.of("size", Double.NaN)).size());
+    }
+
+    @Test
+    void sizeInputClampsFiniteValuesAndKeepsThePreviousValueForInvalidText() {
+        assertEquals(1.25, Quest.sizeInput(" 1.25 ", 2));
+        assertEquals(0.5, Quest.sizeInput(".1", 2));
+        assertEquals(3.0, Quest.sizeInput("9", 2));
+        assertEquals(1.0, Quest.sizeInput(" ", 2));
+        assertEquals(2.0, Quest.sizeInput(null, 2));
+        assertEquals(2.0, Quest.sizeInput("-", 2));
+        assertEquals(2.0, Quest.sizeInput("NaN", 2));
+        assertEquals(2.0, Quest.sizeInput("Infinity", 2));
+    }
+
+    @Test
+    void questAppearanceKeysFollowCoordinates() {
+        String expected = """
+                x = 4
+                y = 5
+                shape = "circle"
+                size = 1.25
+                dependencies = []
+                """;
+        assertEquals(expected, Toml.write(Map.of(
+                "size", 1.25, "y", 5, "dependencies", List.of(), "shape", "circle", "x", 4)));
+        assertEquals(List.of("x", "y", "shape", "size", "dependencies"),
+                List.copyOf(Toml.parse(expected).keySet()));
     }
 
     @Test

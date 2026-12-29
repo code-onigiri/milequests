@@ -10,6 +10,11 @@ import java.util.Set;
  * later features and importers can add their own without this version dropping them on save.
  */
 public record Quest(String id, String chapter, Map<String, Object> data) {
+    public static final String DEFAULT_SHAPE = "square";
+    public static final List<String> SHAPES = List.of(
+            DEFAULT_SHAPE, "rsquare", "circle", "diamond", "pentagon", "hexagon", "octagon");
+    public static final double DEFAULT_SIZE = 1.0;
+
     /** The entry fields that say what it is, as opposed to how much of it. */
     private static final List<String> IDENTITY = List.of(
             "type", "item", "consume", "entity", "stat", "dimension", "x", "y", "z", "command");
@@ -54,6 +59,35 @@ public record Quest(String id, String chapter, Map<String, Object> data) {
 
     public int y() {
         return (int) Maps.num(data, "y", 0);
+    }
+
+    public String shape() {
+        String shape = Maps.str(data, "shape");
+        return SHAPES.contains(shape) ? shape : DEFAULT_SHAPE;
+    }
+
+    public double size() {
+        return clampSize(Maps.decimal(data, "size", DEFAULT_SIZE));
+    }
+
+    public static double clampSize(double size) {
+        return Double.isFinite(size) ? Math.max(0.5, Math.min(3.0, size)) : DEFAULT_SIZE;
+    }
+
+    public static double sizeInput(String input, double previous) {
+        if (input == null) {
+            return previous;
+        }
+        input = input.trim();
+        if (input.isEmpty()) {
+            return DEFAULT_SIZE;
+        }
+        try {
+            double value = Double.parseDouble(input);
+            return Double.isFinite(value) ? clampSize(value) : previous;
+        } catch (NumberFormatException ignored) {
+            return previous;
+        }
     }
 
     public List<String> dependencies() {

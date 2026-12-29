@@ -171,6 +171,76 @@ class ImporterTest {
     }
 
     @Test
+    void importsFtbQuestAppearanceAndResolvesDefaults() throws IOException {
+        Path source = temporary.resolve("ftbquests");
+        Path root = temporary.resolve("milequests");
+        write(source.resolve("data.snbt"), "{default_quest_shape: hexagon}");
+        write(source.resolve("chapters/start.snbt"), """
+                {
+                    default_quest_shape: circle
+                    quests: [
+                        { id: "A0", shape: rsquare, size: 1.5f }
+                        { id: "A1", shape: default, size: 9 }
+                        { id: "A2", size: .2d }
+                        { id: "A3", shape: unsupported, size: "invalid" }
+                        { id: "A4", shape: square, size: 1 }
+                    ]
+                }
+                """);
+        write(source.resolve("chapters/next.snbt"),
+                "{default_quest_shape: default, quests: [{id: \"A5\"}]}");
+
+        ImportResult result = FtbQuestsImporter.importFrom(source, root);
+        var quests = load(root).quests();
+        assertEquals("rsquare", quests.get("ftb-a0").shape());
+        assertEquals(1.5, quests.get("ftb-a0").size());
+        assertEquals("circle", quests.get("ftb-a1").shape());
+        assertEquals(3.0, quests.get("ftb-a1").size());
+        assertEquals("circle", quests.get("ftb-a2").shape());
+        assertEquals(0.5, quests.get("ftb-a2").size());
+        assertEquals("square", quests.get("ftb-a3").shape());
+        assertEquals(1.0, quests.get("ftb-a3").size());
+        assertFalse(quests.get("ftb-a4").data().containsKey("shape"));
+        assertFalse(quests.get("ftb-a4").data().containsKey("size"));
+        assertEquals("hexagon", quests.get("ftb-a5").shape());
+        assertFalse(quests.get("ftb-a5").data().containsKey("size"));
+        assertTrue(result.warnings().stream().anyMatch(warning -> warning.contains("unsupported quest shape unsupported")));
+    }
+
+    @Test
+    void inheritsFtbQuestSizesFromChapterThenGlobalDefaults() throws IOException {
+        Path source = temporary.resolve("ftbquests");
+        Path root = temporary.resolve("milequests");
+        write(source.resolve("data.snbt"), "{default_quest_size: 2.5d}");
+        write(source.resolve("chapters/chapter_size.snbt"), """
+                {
+                    default_quest_size: 1.75d
+                    quests: [
+                        { id: "A0" }
+                        { id: "A1", size: 0.0d }
+                        { id: "A2", size: 1.25d }
+                    ]
+                }
+                """);
+        write(source.resolve("chapters/global_size.snbt"), """
+                {
+                    default_quest_size: -1
+                    quests: [{ id: "A3" } { id: "A4", size: 0.0d }]
+                }
+                """);
+        write(source.resolve("chapters/no_chapter_size.snbt"), "{quests: [{id: \"A5\", size: -1}]}");
+
+        FtbQuestsImporter.importFrom(source, root);
+        var quests = load(root).quests();
+        assertEquals(1.75, quests.get("ftb-a0").size());
+        assertEquals(1.75, quests.get("ftb-a1").size());
+        assertEquals(1.25, quests.get("ftb-a2").size());
+        assertEquals(2.5, quests.get("ftb-a3").size());
+        assertEquals(2.5, quests.get("ftb-a4").size());
+        assertEquals(2.5, quests.get("ftb-a5").size());
+    }
+
+    @Test
     void honorsFtbChapterAndRewardTypeDefaultsAndConvertsKillTagsAndPlayerPlaceholders() throws IOException {
         Path root = temporary.resolve("milequests");
         Path source = temporary.resolve("ftbquests");
