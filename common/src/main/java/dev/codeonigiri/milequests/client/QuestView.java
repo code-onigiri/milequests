@@ -163,21 +163,22 @@ final class QuestView extends View {
                     canvasCenterX(), canvasCenterY());
         }
         g.enableScissor(SIDEBAR, TOP, width, height);
-        g.pose().pushPose();
-        g.pose().translate(viewport.offsetX(), viewport.offsetY(), 0);
-        float zoom = (float) viewport.scale();
-        g.pose().scale(zoom, zoom, 1);
+        int lineWidth = viewport.screenStroke(2);
         for (Quest quest : chapter.quests().values()) {
             for (String dependency : quest.dependencies()) {
                 Quest from = chapter.quests().get(dependency);
                 if (from != null) {
-                    line(g, nodeCenterX(from), nodeCenterY(from),
-                            nodeCenterX(quest), nodeCenterY(quest),
+                    line(g, viewport.screenX(nodeCenterX(from)), viewport.screenY(nodeCenterY(from)),
+                            viewport.screenX(nodeCenterX(quest)), viewport.screenY(nodeCenterY(quest)), lineWidth,
                             ClientState.progress.completed.contains(dependency) ? 0xFF4E9E4E : 0xFF5A5A62);
                 }
             }
         }
         Quest hovered = nodeAt(mouseX, mouseY);
+        g.pose().pushPose();
+        g.pose().translate(viewport.offsetX(), viewport.offsetY(), 0);
+        float zoom = (float) viewport.scale();
+        g.pose().scale(zoom, zoom, 1);
         for (Quest quest : chapter.quests().values()) {
             int size = nodeSize(quest);
             int centerX = nodeCenterX(quest);
@@ -255,12 +256,14 @@ final class QuestView extends View {
         }
     }
 
-    private static void line(GuiGraphics g, int x1, int y1, int x2, int y2, int color) {
-        int steps = Math.max(1, Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1)));
+    private static void line(GuiGraphics g, double x1, double y1, double x2, double y2, int width, int color) {
+        double radius = width / 2.0;
+        double length = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1));
+        int steps = Math.max(1, (int) Math.ceil(length / Math.max(1, radius)));
         for (int i = 0; i <= steps; i++) {
-            int x = x1 + (x2 - x1) * i / steps;
-            int y = y1 + (y2 - y1) * i / steps;
-            g.fill(x - 1, y - 1, x + 1, y + 1, color);
+            int x = (int) Math.round(x1 + (x2 - x1) * i / steps - radius);
+            int y = (int) Math.round(y1 + (y2 - y1) * i / steps - radius);
+            g.fill(x, y, x + width, y + width, color);
         }
     }
 

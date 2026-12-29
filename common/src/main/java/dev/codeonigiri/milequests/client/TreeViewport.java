@@ -21,6 +21,18 @@ final class TreeViewport {
         return scale;
     }
 
+    double screenX(double worldX) {
+        return worldX * scale + offsetX;
+    }
+
+    double screenY(double worldY) {
+        return worldY * scale + offsetY;
+    }
+
+    int screenStroke(int worldWidth) {
+        return Math.max(1, (int) Math.round(worldWidth * scale));
+    }
+
     double worldX(double screenX) {
         return worldDelta(screenX - offsetX);
     }

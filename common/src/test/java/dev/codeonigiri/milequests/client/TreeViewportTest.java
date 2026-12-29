@@ -47,6 +47,22 @@ class TreeViewportTest {
     }
 
     @Test
+    void dependencyStrokeNeverBecomesSubpixel() {
+        TreeViewport viewport = new TreeViewport();
+        assertEquals(2, viewport.screenStroke(2));
+
+        viewport.zoom(-100, 200, 100);
+        viewport.center(64, -32, 200, 100);
+        assertEquals(200, viewport.screenX(64), EPSILON);
+        assertEquals(208, viewport.screenX(96), EPSILON);
+        assertEquals(100, viewport.screenY(-32), EPSILON);
+        assertEquals(1, viewport.screenStroke(2));
+
+        viewport.zoom(100, 200, 100);
+        assertEquals(6, viewport.screenStroke(2));
+    }
+
+    @Test
     void panningAndHitTestingUseTheSameCoordinatesAtBothZoomLimits() {
         TreeViewport viewport = new TreeViewport();
         for (double steps : new double[]{100, -100}) {
