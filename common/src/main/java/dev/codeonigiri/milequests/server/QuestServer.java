@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import dev.codeonigiri.milequests.GameObjects;
@@ -13,6 +14,9 @@ import dev.codeonigiri.milequests.data.Quest;
 import dev.codeonigiri.milequests.data.QuestBook;
 import dev.codeonigiri.milequests.data.QuestStore;
 import dev.codeonigiri.milequests.data.Translations;
+import dev.codeonigiri.milequests.importer.BetterQuestingImporter;
+import dev.codeonigiri.milequests.importer.FtbQuestsImporter;
+import dev.codeonigiri.milequests.importer.ImportResult;
 import dev.codeonigiri.milequests.net.Messages;
 import dev.codeonigiri.milequests.progress.Progress;
 import dev.codeonigiri.milequests.progress.ProgressData;
@@ -53,6 +57,8 @@ public final class QuestServer {
 
     private final MinecraftServer server;
     private final BiConsumer<ServerPlayer, byte[]> sender;
+    private final Path configDir;
+    private final Path questRoot;
     private final QuestStore store;
     private final Path progressFile;
     private final ProgressData data;
@@ -64,7 +70,9 @@ public final class QuestServer {
     public QuestServer(MinecraftServer server, Path configDir, BiConsumer<ServerPlayer, byte[]> sender) {
         this.server = server;
         this.sender = sender;
-        this.store = new QuestStore(configDir.resolve(MileQuests.MOD_ID).resolve("quests"));
+        this.configDir = configDir;
+        this.questRoot = configDir.resolve(MileQuests.MOD_ID).resolve("quests");
+        this.store = new QuestStore(questRoot);
         this.progressFile = server.getWorldPath(new LevelResource(MileQuests.MOD_ID)).resolve("progress.json");
         this.data = loadProgress(progressFile);
         store.reload();
@@ -479,6 +487,10 @@ public final class QuestServer {
                     quests.store.errors().forEach(error -> context.getSource().sendFailure(Component.literal(error)));
                     return 1;
                 }))
+                .then(Commands.literal("import").requires(source -> source.hasPermission(2))
+                        .then(importCommand(current, "ftbquests", "ftbquests/quests", FtbQuestsImporter::importFrom))
+                        .then(importCommand(current, "betterquesting", "betterquesting/DefaultQuests.json",
+                                BetterQuestingImporter::importFrom)))
                 .then(Commands.literal("lang").requires(source -> source.hasPermission(2))
                         .then(Commands.literal("export")
                                 .executes(context -> current.get().exportTranslations(context.getSource(), Translations.DEFAULT_LOCALE))
@@ -501,6 +513,50 @@ public final class QuestServer {
                                         .executes(context -> current.get().team(context, "join"))))
                         .then(Commands.literal("leave")
                                 .executes(context -> current.get().team(context, "leave")))));
+    }
+
+    @FunctionalInterface
+    private interface Importer {
+        ImportResult run(Path source, Path root) throws IOException;
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> importCommand(
+            java.util.function.Supplier<QuestServer> current, String name, String defaultPath, Importer importer) {
+        return Commands.literal(name)
+                .executes(context -> {
+                    QuestServer quests = current.get();
+                    return quests.importQuests(context.getSource(), quests.configDir.resolve(defaultPath).toString(), importer);
+                })
+                .then(Commands.argument("path", StringArgumentType.greedyString())
+                        .executes(context -> current.get().importQuests(context.getSource(),
+                                StringArgumentType.getString(context, "path"), importer)));
+    }
+
+    private int importQuests(CommandSourceStack source, String path, Importer importer) {
+        ImportResult result;
+        try {
+            if (path.startsWith("\"") && path.endsWith("\"") && path.length() >= 2) {
+                path = path.substring(1, path.length() - 1);
+            }
+            result = importer.run(Path.of(path), questRoot);
+        } catch (IOException | UncheckedIOException | IllegalArgumentException e) {
+            source.sendFailure(Component.translatable("milequests.import.failed", e.getMessage()));
+            return 0;
+        }
+        store.reload();
+        bookChanged();
+        source.sendSuccess(() -> Component.translatable("milequests.import.done", result.chapters(), result.quests()), false);
+        if (!result.warnings().isEmpty()) {
+            try {
+                result.writeReport(questRoot);
+                source.sendSuccess(() -> Component.translatable("milequests.import.report", result.warnings().size(),
+                        questRoot.resolve(ImportResult.REPORT).toString()), false);
+            } catch (IOException e) {
+                source.sendFailure(Component.translatable("milequests.import.report_failed", e.getMessage()));
+                MileQuests.LOGGER.warn("Could not write quest import report: {}", result.warnings(), e);
+            }
+        }
+        return 1;
     }
 
     private int exportTranslations(CommandSourceStack source, String locale) {
