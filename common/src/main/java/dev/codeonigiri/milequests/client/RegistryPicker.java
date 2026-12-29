@@ -10,6 +10,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.stats.Stats;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.ai.attributes.DefaultAttributes;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
@@ -82,11 +83,18 @@ final class RegistryPicker extends View {
                 });
             }
             case ENTITY -> {
-                BuiltInRegistries.ENTITY_TYPE.entrySet().forEach(entry -> choices.add(new Choice(
-                        entry.getKey().location().toString(), entry.getValue().getDescription().getString(), ItemStack.EMPTY)));
+                BuiltInRegistries.ENTITY_TYPE.entrySet().stream()
+                        .filter(entry -> DefaultAttributes.hasSupplier(entry.getValue()))
+                        .forEach(entry -> choices.add(new Choice(entry.getKey().location().toString(),
+                                entry.getValue().getDescription().getString(), ItemStack.EMPTY)));
                 BuiltInRegistries.ENTITY_TYPE.getTagNames().forEach(tag -> {
-                    String id = "#" + tag.location();
-                    choices.add(new Choice(id, id, ItemStack.EMPTY));
+                    for (var member : BuiltInRegistries.ENTITY_TYPE.getTagOrEmpty(tag)) {
+                        if (DefaultAttributes.hasSupplier(member.value())) {
+                            String id = "#" + tag.location();
+                            choices.add(new Choice(id, id, ItemStack.EMPTY));
+                            break;
+                        }
+                    }
                 });
             }
             case DIMENSION -> {
