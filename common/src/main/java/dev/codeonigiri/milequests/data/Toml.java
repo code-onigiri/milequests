@@ -15,7 +15,8 @@ import java.util.Map;
  */
 public final class Toml {
     private static final List<String> FIRST_KEYS = List.of(
-            "id", "type", "title", "subtitle", "icon", "order", "x", "y", "dependencies", "description");
+            "id", "type", "title", "subtitle", "icon", "order", "x", "y", "shape", "size",
+            "dependencies", "description");
     private static final Comparator<String> KEY_ORDER = Comparator
             .<String>comparingInt(key -> {
                 int index = FIRST_KEYS.indexOf(key);

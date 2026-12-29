@@ -3,6 +3,7 @@ package dev.codeonigiri.milequests.client;
 import dev.codeonigiri.milequests.GameObjects;
 import dev.codeonigiri.milequests.data.EntryType;
 import dev.codeonigiri.milequests.data.Maps;
+import dev.codeonigiri.milequests.data.Quest;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
@@ -32,6 +33,7 @@ final class FormView extends View {
     private final Consumer<Map<String, Object>> save;
     private final Map<String, Component> chapterParents;
     private final Map<String, EditBox> boxes = new HashMap<>();
+    private final Map<String, String> decimalInputs = new HashMap<>();
     private final List<EditBox> shown = new ArrayList<>();
     private Menu menu;
     private int scroll;
@@ -94,6 +96,22 @@ final class FormView extends View {
     }
 
     private void saveAndClose() {
+        for (EntryType.Field field : fields) {
+            String key = field.key();
+            if (field.kind() == EntryType.Kind.SHAPE) {
+                String shape = Maps.str(data, key);
+                if (field.initial().equals(shape) || !Quest.SHAPES.contains(shape)) {
+                    data.remove(key);
+                }
+            } else if (field.kind() == EntryType.Kind.DECIMAL) {
+                double size = Quest.sizeInput(decimalInputs.get(key), decimal(field));
+                if (field.initial().equals(size)) {
+                    data.remove(key);
+                } else {
+                    data.put(key, size);
+                }
+            }
+        }
         Maps.removeEmpty(data, fields.stream().map(EntryType.Field::key).toList());
         if (data.get("description") instanceof List<?> lines && lines.stream().allMatch(""::equals)) {
             data.remove("description");
@@ -104,6 +122,15 @@ final class FormView extends View {
 
     private static Component label(String key) {
         return Component.translatable("milequests.field." + key);
+    }
+
+    private double decimal(EntryType.Field field) {
+        double fallback = ((Number) field.initial()).doubleValue();
+        return Quest.clampSize(Maps.decimal(data, field.key(), fallback));
+    }
+
+    private static Component shapeLabel(String shape) {
+        return Component.translatable("milequests.shape." + shape);
     }
 
     private int field(GuiGraphics g, EntryType.Field field, int y, int mouseX, int mouseY, float partialTick) {
@@ -126,6 +153,22 @@ final class FormView extends View {
                         // Half-typed input such as "-" keeps the previous number.
                     }
                 }, mouseX, mouseY, partialTick);
+                return y + ROW;
+            }
+            case DECIMAL -> {
+                box(g, key, inputX, y, 70, decimalInputs.getOrDefault(key, Double.toString(decimal(field))),
+                        value -> decimalInputs.put(key, value),
+                        mouseX, mouseY, partialTick);
+                return y + ROW;
+            }
+            case SHAPE -> {
+                String current = Maps.str(data, key);
+                Component selected = shapeLabel(Quest.SHAPES.contains(current) ? current : (String) field.initial());
+                button(g, selected, inputX, y + 1, mouseX, mouseY, () -> {
+                    Menu next = new Menu(inputX, mouseY);
+                    Quest.SHAPES.forEach(shape -> next.add(shapeLabel(shape), () -> data.put(key, shape)));
+                    menu = next;
+                });
                 return y + ROW;
             }
             case FLAG -> {

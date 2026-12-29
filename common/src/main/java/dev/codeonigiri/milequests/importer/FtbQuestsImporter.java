@@ -3,6 +3,7 @@ package dev.codeonigiri.milequests.importer;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import dev.codeonigiri.milequests.data.Maps;
+import dev.codeonigiri.milequests.data.Quest;
 
 import java.io.IOException;
 import java.io.Reader;
@@ -91,14 +92,18 @@ public final class FtbQuestsImporter {
                 flag(source, "default_consume_items", flag(defaults, "default_consume_items", false)));
         boolean team = flag(source, "default_reward_team", flag(defaults, "default_reward_team", false));
         boolean matchNbt = flag(source, "default_match_nbt", flag(defaults, "default_match_nbt", false));
+        String defaultShape = shapeOr(Maps.str(source, "default_quest_shape"),
+                shapeOr(Maps.str(defaults, "default_quest_shape"), Quest.DEFAULT_SHAPE));
+        double defaultSize = sizeOr(source, "default_quest_size",
+                sizeOr(defaults, "default_quest_size", Quest.DEFAULT_SIZE));
         int next = 0;
         for (Map<String, Object> quest : Maps.maps(source, "quests")) {
-            quest(quest, id, ++next, consume, team, matchNbt);
+            quest(quest, id, ++next, consume, team, matchNbt, defaultShape, defaultSize);
         }
     }
 
     private void quest(Map<String, Object> source, String chapter, int index,
-            boolean consume, boolean team, boolean matchNbt) {
+            boolean consume, boolean team, boolean matchNbt, String defaultShape, double defaultSize) {
         String rawId = string(source.get("id"));
         if (rawId.isBlank()) {
             rawId = chapter + "-quest-" + index;
@@ -111,7 +116,17 @@ public final class FtbQuestsImporter {
         putText(data, "subtitle", text(localized("quest", rawId, "quest_subtitle",
                 source.getOrDefault("subtitle", source.get("quest_subtitle"))), ""));
         icon(data, source, context);
-        book.ignored(context, source, "shape", "size", "hide", "hide_until_deps_complete", "hide_dependency_lines",
+        String shape = shapeOr(Maps.str(source, "shape"), defaultShape);
+        if (!Quest.SHAPES.contains(shape)) {
+            book.warn(context, "unsupported quest shape " + shape + "; using " + Quest.DEFAULT_SHAPE);
+        } else if (!Quest.DEFAULT_SHAPE.equals(shape)) {
+            data.put("shape", shape);
+        }
+        double size = Quest.clampSize(sizeOr(source, "size", defaultSize));
+        if (size != Quest.DEFAULT_SIZE) {
+            data.put("size", size);
+        }
+        book.ignored(context, source, "hide", "hide_until_deps_complete", "hide_dependency_lines",
                 "dependency_requirement", "min_required_dependencies", "min_required_tasks", "repeatable",
                 "progression_mode", "invisible", "optional", "disable_toast", "disable_jei", "hide_text_until_complete",
                 "ignore_reward_blocking", "guide_page", "can_repeat");
@@ -142,6 +157,15 @@ public final class FtbQuestsImporter {
         // A half unit is the usual closest spacing in FTB Quests.
         book.quest(id, chapter, data, dependencies, Math.round(Maps.decimal(source, "x", 0) * 2),
                 Math.round(Maps.decimal(source, "y", 0) * 2));
+    }
+
+    private static String shapeOr(String shape, String fallback) {
+        return shape.isBlank() || "default".equals(shape) ? fallback : shape;
+    }
+
+    private static double sizeOr(Map<String, Object> source, String key, double fallback) {
+        double size = Maps.decimal(source, key, fallback);
+        return Double.isFinite(size) && size > 0 ? size : fallback;
     }
 
     private Map<String, Object> task(Map<String, Object> source, String quest, boolean consume, boolean matchNbt) {
