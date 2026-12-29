@@ -139,6 +139,9 @@ final class RegistryPicker extends View {
 
     private void moveTo(int offset) {
         first = Math.max(0, Math.min(offset, results.size() - rows()));
+        if (!PickerSearch.isVisibleResult(selected, first, rows())) {
+            selected = -1;
+        }
     }
 
     @Override
@@ -235,7 +238,8 @@ final class RegistryPicker extends View {
                 }
                 return true;
             }
-            if (selected >= 0 && (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER)) {
+            if (PickerSearch.isVisibleResult(selected, first, rows())
+                    && (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER)) {
                 choose(results.get(selected).id());
                 return true;
             }

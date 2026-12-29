@@ -24,4 +24,13 @@ class PickerSearchTest {
         assertTrue(PickerSearch.matching("mined/minecraft:stone").test(stat));
         assertFalse(PickerSearch.matching("minecraft:used/").test(stat));
     }
+
+    @Test
+    void selectionCanOnlyBeAcceptedWhileOnTheCurrentPage() {
+        assertTrue(PickerSearch.isVisibleResult(5, 3, 3));
+        assertFalse(PickerSearch.isVisibleResult(5, 6, 3));
+        assertFalse(PickerSearch.isVisibleResult(5, 2, 3));
+        assertFalse(PickerSearch.isVisibleResult(-1, 0, 3));
+        assertFalse(PickerSearch.isVisibleResult(0, 0, 0));
+    }
 }

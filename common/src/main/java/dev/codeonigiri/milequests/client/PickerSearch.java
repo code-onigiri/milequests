@@ -22,4 +22,8 @@ final class PickerSearch {
             return true;
         };
     }
+
+    static boolean isVisibleResult(int selected, int first, int rows) {
+        return selected >= first && selected < first + rows;
+    }
 }
