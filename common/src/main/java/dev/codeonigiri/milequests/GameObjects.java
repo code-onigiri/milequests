@@ -10,43 +10,104 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
+
 /** Resolves the registry names written in quest files: an id, or {@code #tag} where noted. */
 public final class GameObjects {
+    private static final Map<String, Optional<ResourceLocation>> IDS = cache();
+    private static final Map<String, ItemSpec> ITEM_SPECS = cache();
+    private static final Map<String, ItemStack> ICONS = cache();
+    private static final Map<String, EntitySpec> ENTITY_SPECS = cache();
+    private static volatile int registryGeneration;
+
     private GameObjects() {
     }
 
     /** The item for an id or the first item of a {@code #tag}; empty if there is none. */
     public static ItemStack stack(String spec) {
-        if (spec.startsWith("#")) {
-            ResourceLocation id = ResourceLocation.tryParse(spec.substring(1));
-            if (id != null) {
-                for (Holder<Item> item : BuiltInRegistries.ITEM.getTagOrEmpty(TagKey.create(Registries.ITEM, id))) {
+        return icon(spec).copy();
+    }
+
+    /** Shared stack for read-only rendering and display names; use stack() if it will be modified. */
+    public static synchronized ItemStack icon(String spec) {
+        return ICONS.computeIfAbsent(spec, key -> {
+            ItemSpec parsed = itemSpec(key);
+            if (parsed.tag() != null) {
+                for (Holder<Item> item : BuiltInRegistries.ITEM.getTagOrEmpty(parsed.tag())) {
                     return new ItemStack(item.value());
                 }
             }
-            return ItemStack.EMPTY;
-        }
-        ResourceLocation id = ResourceLocation.tryParse(spec);
-        Item item = id == null ? Items.AIR : BuiltInRegistries.ITEM.get(id);
-        return item == Items.AIR ? ItemStack.EMPTY : new ItemStack(item);
+            return parsed.item() == Items.AIR ? ItemStack.EMPTY : new ItemStack(parsed.item());
+        });
+    }
+
+    public static synchronized void clearCaches() {
+        IDS.clear();
+        ICONS.clear();
+        ITEM_SPECS.clear();
+        ENTITY_SPECS.clear();
+        registryGeneration++;
+    }
+
+    public static int registryGeneration() {
+        return registryGeneration;
+    }
+
+    public static synchronized ResourceLocation id(String spec) {
+        return IDS.computeIfAbsent(spec, key -> Optional.ofNullable(ResourceLocation.tryParse(key))).orElse(null);
     }
 
     public static boolean matches(ItemStack stack, String spec) {
         if (stack.isEmpty()) {
             return false;
         }
-        if (spec.startsWith("#")) {
-            ResourceLocation id = ResourceLocation.tryParse(spec.substring(1));
-            return id != null && stack.is(TagKey.create(Registries.ITEM, id));
-        }
-        return BuiltInRegistries.ITEM.getKey(stack.getItem()).equals(ResourceLocation.tryParse(spec));
+        ItemSpec parsed = itemSpec(spec);
+        return parsed.tag() != null ? stack.is(parsed.tag()) : stack.is(parsed.item());
     }
 
     public static boolean matches(EntityType<?> type, String spec) {
-        if (spec.startsWith("#")) {
-            ResourceLocation id = ResourceLocation.tryParse(spec.substring(1));
-            return id != null && type.is(TagKey.create(Registries.ENTITY_TYPE, id));
-        }
-        return BuiltInRegistries.ENTITY_TYPE.getKey(type).equals(ResourceLocation.tryParse(spec));
+        EntitySpec parsed = entitySpec(spec);
+        return parsed.tag() != null ? type.is(parsed.tag()) : type == parsed.type();
+    }
+
+    public static EntityType<?> entity(String spec) {
+        return entitySpec(spec).type();
+    }
+
+    private static synchronized ItemSpec itemSpec(String spec) {
+        return ITEM_SPECS.computeIfAbsent(spec, key -> {
+            boolean tagged = key.startsWith("#");
+            ResourceLocation id = id(tagged ? key.substring(1) : key);
+            return tagged && id != null
+                    ? new ItemSpec(Items.AIR, TagKey.create(Registries.ITEM, id))
+                    : new ItemSpec(id == null ? Items.AIR : BuiltInRegistries.ITEM.get(id), null);
+        });
+    }
+
+    private static synchronized EntitySpec entitySpec(String spec) {
+        return ENTITY_SPECS.computeIfAbsent(spec, key -> {
+            boolean tagged = key.startsWith("#");
+            ResourceLocation id = id(tagged ? key.substring(1) : key);
+            return tagged && id != null
+                    ? new EntitySpec(null, TagKey.create(Registries.ENTITY_TYPE, id))
+                    : new EntitySpec(id == null ? null : BuiltInRegistries.ENTITY_TYPE.getOptional(id).orElse(null), null);
+        });
+    }
+
+    private static <V> Map<String, V> cache() {
+        return new LinkedHashMap<>(16, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, V> eldest) {
+                return size() > 1024;
+            }
+        };
+    }
+
+    private record ItemSpec(Item item, TagKey<Item> tag) {
+    }
+
+    private record EntitySpec(EntityType<?> type, TagKey<EntityType<?>> tag) {
     }
 }

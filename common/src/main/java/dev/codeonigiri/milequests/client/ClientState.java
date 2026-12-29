@@ -33,6 +33,12 @@ public final class ClientState {
         opener = open;
     }
 
+    public static void resourcesReloaded() {
+        if (questView != null) {
+            questView.invalidateLayout();
+        }
+    }
+
     public static void reset() {
         book = new QuestBook();
         progress = new Progress();
@@ -70,6 +76,11 @@ public final class ClientState {
         claimed = new HashSet<>(Maps.strings(message, "claimed"));
         team = Maps.str(message, "team");
         canEdit = Maps.bool(message, "canEdit");
+        if (!canEdit) {
+            errors = List.of();
+        } else if (message.containsKey("errors")) {
+            errors = Maps.strings(message, "errors");
+        }
     }
 
     public static void requestOpen() {

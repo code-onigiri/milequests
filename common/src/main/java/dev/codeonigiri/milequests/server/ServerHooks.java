@@ -23,7 +23,7 @@ public final class ServerHooks {
 
     public static void stop() {
         if (current != null) {
-            current.save();
+            current.stop();
             current = null;
         }
     }
@@ -43,6 +43,12 @@ public final class ServerHooks {
     public static void join(ServerPlayer player) {
         if (current != null) {
             current.join(player);
+        }
+    }
+
+    public static void logout(ServerPlayer player) {
+        if (current != null) {
+            current.logout(player);
         }
     }
 

@@ -133,6 +133,7 @@ class QuestStoreTest {
         Files.writeString(a, "title = \"Changed outside\"\n");
         assertTrue(store.reloadIfChanged());
         assertEquals("Changed outside", store.book().quests().get("a").title());
+        assertFalse(store.reloadIfChanged());
     }
 
     @Test

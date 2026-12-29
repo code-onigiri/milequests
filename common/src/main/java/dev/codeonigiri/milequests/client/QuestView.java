@@ -6,15 +6,18 @@ import dev.codeonigiri.milequests.data.EntryType;
 import dev.codeonigiri.milequests.data.Ids;
 import dev.codeonigiri.milequests.data.Maps;
 import dev.codeonigiri.milequests.data.Quest;
+import dev.codeonigiri.milequests.data.QuestBook;
 import dev.codeonigiri.milequests.data.QuestBook.ChapterEntry;
 import dev.codeonigiri.milequests.data.Translations;
 import dev.codeonigiri.milequests.progress.NextGuide;
+import dev.codeonigiri.milequests.progress.Progress;
 import dev.codeonigiri.milequests.progress.QuestEngine;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
@@ -53,6 +56,11 @@ final class QuestView extends View {
     private int sidebarScroll;
     private boolean guideOpen;
     private int guideScroll;
+    private QuestBook sidebarBook;
+    private List<ChapterEntry> sidebarChapters;
+    private DetailLayout detailLayout;
+    private GuideSnapshot guideSnapshot;
+    private final InventorySnapshot guideInventory = new InventorySnapshot();
 
     private QuestDrag pressed;
     private boolean panning;
@@ -96,7 +104,7 @@ final class QuestView extends View {
     private Chapter chapter() {
         Chapter chapter = ClientState.book.chapters().get(chapterId);
         if (chapter == null && !ClientState.book.chapters().isEmpty()) {
-            chapter = ClientState.book.chapterTree(collapsed).get(0).chapter();
+            chapter = sidebarChapters().get(0).chapter();
             select(chapter.id());
         }
         return chapter;
@@ -141,8 +149,10 @@ final class QuestView extends View {
         Quest hit = null;
         for (Quest quest : chapter.quests().values()) {
             int size = nodeSize(quest);
-            if (NodeShape.contains(quest.shape(), nodeCenterX(quest) - size / 2,
-                    nodeCenterY(quest) - size / 2, size, worldX, worldY)) {
+            int left = nodeCenterX(quest) - size / 2;
+            int top = nodeCenterY(quest) - size / 2;
+            if (inside(worldX, worldY, left, top, size, size)
+                    && NodeShape.contains(quest.shape(), left, top, size, worldX, worldY)) {
                 hit = quest;
             }
         }
@@ -161,18 +171,12 @@ final class QuestView extends View {
                     canvasCenterX(), canvasCenterY());
         }
         g.enableScissor(SIDEBAR, TOP, width, height);
-        int lineWidth = viewport.screenStroke(2);
-        for (Quest quest : chapter.quests().values()) {
-            for (String dependency : quest.dependencies()) {
-                Quest from = chapter.quests().get(dependency);
-                if (from != null) {
-                    line(g, viewport.screenX(nodeCenterX(from)), viewport.screenY(nodeCenterY(from)),
-                            viewport.screenX(nodeCenterX(quest)), viewport.screenY(nodeCenterY(quest)), lineWidth,
-                            ClientState.progress.completed.contains(dependency) ? 0xFF4E9E4E : 0xFF5A5A62);
-                }
-            }
-        }
+        edges(g, chapter);
         Quest hovered = nodeAt(mouseX, mouseY);
+        double left = viewport.worldX(SIDEBAR);
+        double top = viewport.worldY(TOP);
+        double right = viewport.worldX(width);
+        double bottom = viewport.worldY(height);
         g.pose().pushPose();
         g.pose().translate(viewport.offsetX(), viewport.offsetY(), 0);
         float zoom = (float) viewport.scale();
@@ -183,6 +187,9 @@ final class QuestView extends View {
             int centerY = nodeCenterY(quest);
             int x = centerX - size / 2;
             int y = centerY - size / 2;
+            if (x + size <= left || x >= right || y + size <= top || y - 2 >= bottom) {
+                continue;
+            }
             String shape = quest.shape();
             boolean done = ClientState.progress.completed.contains(quest.id());
             boolean unlocked = QuestEngine.isUnlocked(ClientState.progress, quest);
@@ -254,19 +261,26 @@ final class QuestView extends View {
         }
     }
 
-    private static void line(GuiGraphics g, double x1, double y1, double x2, double y2, int width, int color) {
-        double radius = width / 2.0;
-        double length = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1));
-        int steps = Math.max(1, (int) Math.ceil(length / Math.max(1, radius)));
-        for (int i = 0; i <= steps; i++) {
-            int x = (int) Math.round(x1 + (x2 - x1) * i / steps - radius);
-            int y = (int) Math.round(y1 + (y2 - y1) * i / steps - radius);
-            g.fill(x, y, x + width, y + width, color);
-        }
+    @SuppressWarnings("deprecation")
+    private void edges(GuiGraphics g, Chapter chapter) {
+        int stroke = viewport.screenStroke(2);
+        g.drawManaged(() -> {
+            for (Quest quest : chapter.quests().values()) {
+                for (String dependency : quest.dependenciesView()) {
+                    Quest from = chapter.quests().get(dependency);
+                    if (from != null) {
+                        int color = ClientState.progress.completed.contains(dependency) ? 0xFF4E9E4E : 0xFF5A5A62;
+                        GraphEdge.draw(viewport.screenX(nodeCenterX(from)), viewport.screenY(nodeCenterY(from)),
+                                viewport.screenX(nodeCenterX(quest)), viewport.screenY(nodeCenterY(quest)),
+                                stroke, SIDEBAR, TOP, width, height, (x1, y1, x2, y2) -> g.fill(x1, y1, x2, y2, color));
+                    }
+                }
+            }
+        });
     }
 
     private boolean claimable(Quest quest) {
-        return quest.rewards().stream()
+        return quest.rewardsView().stream()
                 .anyMatch(reward -> QuestEngine.canClaim(ClientState.progress, ClientState.claimed, quest, reward));
     }
 
@@ -289,19 +303,35 @@ final class QuestView extends View {
         return QuestText.title(quest.id(), quest.title());
     }
 
+    private List<ChapterEntry> sidebarChapters() {
+        if (sidebarBook != ClientState.book) {
+            sidebarBook = ClientState.book;
+            sidebarChapters = sidebarBook.chapterTree(collapsed);
+        }
+        return sidebarChapters;
+    }
+
     private void sidebar(GuiGraphics g, int mouseX, int mouseY) {
         g.fill(0, 0, SIDEBAR, height, PANEL);
         g.fill(SIDEBAR - 1, 0, SIDEBAR, height, EDGE);
         text(g, Component.translatable("milequests.title"), 6, 6, TEXT);
         int bottom = sidebarBottom();
-        List<ChapterEntry> chapters = ClientState.book.chapterTree(collapsed);
+        List<ChapterEntry> chapters = sidebarChapters();
         sidebarScroll = clampedSidebarScroll(chapters.size());
         g.enableScissor(0, TOP, SIDEBAR, bottom);
         if (mouseY < TOP || mouseY >= bottom) {
             mouseX = -1;
         }
-        int y = TOP - sidebarScroll;
-        for (ChapterEntry entry : chapters) {
+        int origin = TOP - sidebarScroll;
+        for (int i = sidebarScroll / CHAPTER_ROW; i < chapters.size(); i++) {
+            int y = origin + i * CHAPTER_ROW;
+            if (y >= bottom) {
+                break;
+            }
+            if (y + 20 <= TOP) {
+                continue;
+            }
+            ChapterEntry entry = chapters.get(i);
             Chapter chapter = entry.chapter();
             int toggleX = 3 + Math.min(entry.depth(), 4) * 8;
             int iconX = toggleX + CHAPTER_TOGGLE;
@@ -315,8 +345,8 @@ final class QuestView extends View {
                 text(g, Component.literal(collapsed.contains(chapter.id()) ? ">" : "v"),
                         toggleX + 2, y + 6, toggleOver ? TEXT : MUTED);
             }
-            ItemStack icon = GameObjects.stack(Maps.str(chapter.data(), "icon"));
-            icon(g, icon.isEmpty() ? new ItemStack(Items.BOOK) : icon, iconX, y + 2);
+            ItemStack icon = GameObjects.icon(Maps.str(chapter.data(), "icon"));
+            icon(g, icon.isEmpty() ? Describe.fallbackIcon(Items.BOOK) : icon, iconX, y + 2);
             fitted(g, QuestText.chapter(chapter), iconX + 20, y + 6, SIDEBAR - iconX - 26, TEXT);
             int from = Math.max(TOP, y);
             int to = Math.min(bottom, y + 20);
@@ -327,11 +357,12 @@ final class QuestView extends View {
                         if (!collapsed.add(chapter.id())) {
                             collapsed.remove(chapter.id());
                         }
+                        sidebarBook = null;
                     });
                 }
             }
-            y += CHAPTER_ROW;
         }
+        int y = origin + chapters.size() * CHAPTER_ROW;
         // Only once fully in view, so that it cannot be clicked while cut off.
         if (editing && y + 2 >= TOP && y + 16 <= bottom) {
             button(g, Component.translatable("milequests.edit.newChapter"), 4, y + 2, mouseX, mouseY,
@@ -383,13 +414,7 @@ final class QuestView extends View {
         clearHits();
         hit(0, 0, width, height, () -> guideOpen = false);
 
-        var player = Minecraft.getInstance().player;
-        Inventory inventory = player == null ? null : player.getInventory();
-        Map<String, Long> inventoryCounts = new HashMap<>();
-        Map<String, Long> submitCounts = new HashMap<>();
-        List<NextGuide.Suggestion> suggestions = NextGuide.suggest(ClientState.book, ClientState.progress,
-                ClientState.claimed, spec -> inventoryCounts.computeIfAbsent(spec, key -> countItems(inventory, key, false)),
-                spec -> submitCounts.computeIfAbsent(spec, key -> countItems(inventory, key, true)));
+        List<NextGuide.Suggestion> suggestions = suggestions();
 
         int w = Math.min(330, width - 16);
         int content = Math.max(24, suggestions.size() * GUIDE_ROW);
@@ -425,6 +450,59 @@ final class QuestView extends View {
         }
         g.disableScissor();
         g.pose().popPose();
+    }
+
+    private List<NextGuide.Suggestion> suggestions() {
+        var player = Minecraft.getInstance().player;
+        Inventory inventory = player == null ? null : player.getInventory();
+        boolean inventoryChanged = guideInventory.update(inventory);
+        QuestBook book = ClientState.book;
+        Progress progress = ClientState.progress;
+        Set<String> claimed = ClientState.claimed;
+        String locale = QuestText.locale();
+        int registryGeneration = GameObjects.registryGeneration();
+        if (inventoryChanged || guideSnapshot == null || guideSnapshot.book() != book
+                || guideSnapshot.progress() != progress || guideSnapshot.claimed() != claimed
+                || !guideSnapshot.locale().equals(locale) || guideSnapshot.registryGeneration() != registryGeneration) {
+            Map<String, Long> inventoryCounts = new HashMap<>();
+            Map<String, Long> submitCounts = new HashMap<>();
+            List<NextGuide.Suggestion> suggestions = NextGuide.suggest(book, progress, claimed,
+                    spec -> inventoryCounts.computeIfAbsent(spec, key -> countItems(inventory, key, false)),
+                    spec -> submitCounts.computeIfAbsent(spec, key -> countItems(inventory, key, true)));
+            guideSnapshot = new GuideSnapshot(book, progress, claimed, locale, registryGeneration, suggestions);
+        }
+        return guideSnapshot.suggestions();
+    }
+
+    private record GuideSnapshot(QuestBook book, Progress progress, Set<String> claimed, String locale,
+            int registryGeneration, List<NextGuide.Suggestion> suggestions) {
+    }
+
+    private static final class InventorySnapshot {
+        private Inventory inventory;
+        private Item[] items = new Item[0];
+        private int[] counts = new int[0];
+
+        boolean update(Inventory next) {
+            int size = next == null ? 0 : next.getContainerSize();
+            boolean changed = inventory != next || items.length != size;
+            inventory = next;
+            if (items.length != size) {
+                items = new Item[size];
+                counts = new int[size];
+            }
+            for (int i = 0; i < size; i++) {
+                ItemStack stack = next.getItem(i);
+                Item item = stack.isEmpty() ? null : stack.getItem();
+                int count = item == null ? 0 : stack.getCount();
+                if (items[i] != item || counts[i] != count) {
+                    items[i] = item;
+                    counts[i] = count;
+                    changed = true;
+                }
+            }
+            return changed;
+        }
     }
 
     private static long countItems(Inventory inventory, String spec, boolean submit) {
@@ -516,16 +594,10 @@ final class QuestView extends View {
         hit(0, 0, width, height, () -> openQuest = null);
         int w = Math.min(280, width - 16);
         int inner = w - 16;
-        List<FormattedCharSequence> description = new ArrayList<>();
-        for (String paragraph : QuestText.description(quest)) {
-            if (paragraph.isEmpty()) {
-                description.add(FormattedCharSequence.EMPTY);
-            } else {
-                description.addAll(font().split(Component.literal(paragraph), inner));
-            }
-        }
-        String subtitle = QuestText.subtitle(quest);
-        int content = contentHeight(quest, description.size(), !subtitle.isEmpty());
+        DetailLayout layout = detailLayout(quest, inner);
+        boolean unlocked = QuestEngine.isUnlocked(ClientState.progress, quest);
+        boolean done = ClientState.progress.completed.contains(quest.id());
+        int content = layout.contentHeight() + (unlocked ? 0 : quest.dependenciesView().size() * 10 + 4);
         int h = Math.min(content + 30, height - 16);
         int x = (width - w) / 2;
         int y = (height - h) / 2;
@@ -548,60 +620,96 @@ final class QuestView extends View {
         int mx = visible ? mouseX : -1;
         int my = visible ? mouseY : -1;
         int row = top + 4 - panelScroll;
-        if (!subtitle.isEmpty()) {
-            fitted(g, Component.literal(subtitle), x + 8, row, inner, MUTED);
+        if (!layout.subtitle().isEmpty()) {
+            if (visibleRow(row, 12, top, bottom)) {
+                fitted(g, Component.literal(layout.subtitle()), x + 8, row, inner, MUTED);
+            }
             row += 12;
         }
-        for (FormattedCharSequence line : description) {
-            g.drawString(font(), line, x + 8, row, TEXT, false);
-            row += 10;
+        List<FormattedCharSequence> description = layout.description();
+        for (int i = Math.max(0, (top - row) / 10); i < description.size() && row + i * 10 < bottom; i++) {
+            g.drawString(font(), description.get(i), x + 8, row + i * 10, TEXT, false);
         }
-        row += 4;
-        boolean unlocked = QuestEngine.isUnlocked(ClientState.progress, quest);
-        boolean done = ClientState.progress.completed.contains(quest.id());
+        row += description.size() * 10 + 4;
         if (!unlocked && !done) {
-            for (String dependency : quest.dependencies()) {
-                Quest required = ClientState.book.quests().get(dependency);
+            for (String dependency : quest.dependenciesView()) {
                 if (!ClientState.progress.completed.contains(dependency)) {
-                    fitted(g, Component.translatable("milequests.requires",
-                            required == null ? Component.literal(dependency) : title(required)),
-                            x + 8, row, inner, BAD);
+                    if (visibleRow(row, 10, top, bottom)) {
+                        Quest required = ClientState.book.quests().get(dependency);
+                        fitted(g, Component.translatable("milequests.requires",
+                                required == null ? Component.literal(dependency) : title(required)),
+                                x + 8, row, inner, BAD);
+                    }
                     row += 10;
                 }
             }
             row += 4;
         }
-        text(g, Component.translatable("milequests.tasks"), x + 8, row, MUTED);
+        if (visibleRow(row, 12, top, bottom)) {
+            text(g, Component.translatable("milequests.tasks"), x + 8, row, MUTED);
+        }
         row += 12;
-        for (Map<String, Object> task : quest.tasks()) {
-            taskRow(g, quest, task, x + 8, row, inner, unlocked && !done, mx, my, top, bottom);
+        for (Map<String, Object> task : quest.tasksView()) {
+            if (visibleRow(row, 20, top, bottom)) {
+                taskRow(g, quest, task, x + 8, row, inner, unlocked && !done, mx, my, top, bottom);
+            }
             row += 20;
         }
         row += 4;
-        text(g, Component.translatable("milequests.rewards"), x + 8, row, MUTED);
+        if (visibleRow(row, 12, top, bottom)) {
+            text(g, Component.translatable("milequests.rewards"), x + 8, row, MUTED);
+        }
         row += 12;
-        for (Map<String, Object> reward : quest.rewards()) {
-            row = rewardRow(g, quest, reward, x + 8, row, inner, mx, my, top, bottom);
+        for (int i = 0; i < quest.rewardsView().size() && row < bottom; i++) {
+            List<Map<String, Object>> choices = layout.choices().get(i);
+            int rowHeight = (1 + choices.size()) * 20;
+            if (visibleRow(row, rowHeight, top, bottom)) {
+                rewardRows(g, quest, quest.rewardsView().get(i), choices, x + 8, row, inner, mx, my, top, bottom);
+            }
+            row += rowHeight;
         }
         g.disableScissor();
         g.pose().popPose();
     }
 
-    private int contentHeight(Quest quest, int descriptionLines, boolean hasSubtitle) {
-        int result = 8 + descriptionLines * 10 + quest.tasks().size() * 20 + 32;
-        if (hasSubtitle) {
-            result += 12;
+    private static boolean visibleRow(int y, int height, int top, int bottom) {
+        return y < bottom && y + height > top;
+    }
+
+    private DetailLayout detailLayout(Quest quest, int width) {
+        QuestBook book = ClientState.book;
+        String locale = QuestText.locale();
+        if (detailLayout != null && detailLayout.book() == book && detailLayout.questId().equals(quest.id())
+                && detailLayout.locale().equals(locale) && detailLayout.width() == width) {
+            return detailLayout;
         }
-        if (!QuestEngine.isUnlocked(ClientState.progress, quest)) {
-            result += quest.dependencies().size() * 10 + 4;
-        }
-        for (Map<String, Object> reward : quest.rewards()) {
-            result += 20;
-            if (Maps.str(reward, "type").equals("choice")) {
-                result += Maps.maps(reward, "entries").size() * 20;
+        List<FormattedCharSequence> description = new ArrayList<>();
+        for (String paragraph : QuestText.description(quest)) {
+            if (paragraph.isEmpty()) {
+                description.add(FormattedCharSequence.EMPTY);
+            } else {
+                description.addAll(font().split(Component.literal(paragraph), width));
             }
         }
-        return result;
+        String subtitle = QuestText.subtitle(quest);
+        int height = 40 + description.size() * 10 + quest.tasksView().size() * 20 + (subtitle.isEmpty() ? 0 : 12);
+        List<List<Map<String, Object>>> choices = new ArrayList<>();
+        for (Map<String, Object> reward : quest.rewardsView()) {
+            List<Map<String, Object>> entries = Maps.str(reward, "type").equals("choice")
+                    ? Maps.maps(reward, "entries") : List.of();
+            choices.add(entries);
+            height += (1 + entries.size()) * 20;
+        }
+        detailLayout = new DetailLayout(book, quest.id(), locale, width, subtitle, description, choices, height);
+        return detailLayout;
+    }
+
+    void invalidateLayout() {
+        detailLayout = null;
+    }
+
+    private record DetailLayout(QuestBook book, String questId, String locale, int width, String subtitle,
+            List<FormattedCharSequence> description, List<List<Map<String, Object>>> choices, int contentHeight) {
     }
 
     /** A button inside the scrolled panel, clickable only where it can be seen. */
@@ -646,43 +754,41 @@ final class QuestView extends View {
         fitted(g, Describe.task(quest.id(), task), x + 20, y + 4, right - x - 22, complete ? GOOD : TEXT);
     }
 
-    private int rewardRow(GuiGraphics g, Quest quest, Map<String, Object> reward, int x, int y, int width,
-            int mouseX, int mouseY, int top, int bottom) {
+    private void rewardRows(GuiGraphics g, Quest quest, Map<String, Object> reward,
+            List<Map<String, Object>> entries, int x, int y, int width, int mouseX, int mouseY, int top, int bottom) {
         String id = Maps.str(reward, "id");
-        boolean choice = Maps.str(reward, "type").equals("choice");
         boolean claimable = QuestEngine.canClaim(ClientState.progress, ClientState.claimed, quest, reward);
-        boolean claimed = ClientState.claimed.contains(QuestEngine.key(quest, reward));
-        icon(g, Describe.icon(reward), x, y);
-        int right = x + width;
-        if (claimed) {
-            Component label = Component.translatable("milequests.state.claimed");
-            right -= font().width(label);
-            text(g, label, right, y + 4, GOOD);
-        } else if (claimable && !choice) {
-            Component label = Component.translatable("milequests.action.claim");
-            rowButton(g, label, right, y, mouseX, mouseY, top, bottom,
-                    () -> ClientState.send("claim", "quest", quest.id(), "reward", id));
-            right -= buttonWidth(label);
-        }
-        fitted(g, Describe.reward(quest.id(), reward), x + 20, y + 4, right - x - 24, TEXT);
-        y += 20;
-        if (choice) {
-            List<Map<String, Object>> entries = Maps.maps(reward, "entries");
-            for (int i = 0; i < entries.size(); i++) {
-                int index = i;
-                icon(g, Describe.icon(entries.get(i)), x + 16, y);
-                int end = x + width;
-                if (claimable) {
-                    Component label = Component.translatable("milequests.action.take");
-                    rowButton(g, label, end, y, mouseX, mouseY, top, bottom,
-                            () -> ClientState.send("claim", "quest", quest.id(), "reward", id, "choice", index));
-                    end -= buttonWidth(label);
-                }
-                fitted(g, Describe.reward(null, entries.get(i)), x + 36, y + 4, end - x - 40, MUTED);
-                y += 20;
+        if (visibleRow(y, 20, top, bottom)) {
+            boolean claimed = ClientState.claimed.contains(QuestEngine.key(quest, reward));
+            icon(g, Describe.icon(reward), x, y);
+            int right = x + width;
+            if (claimed) {
+                Component label = Component.translatable("milequests.state.claimed");
+                right -= font().width(label);
+                text(g, label, right, y + 4, GOOD);
+            } else if (claimable && !Maps.str(reward, "type").equals("choice")) {
+                Component label = Component.translatable("milequests.action.claim");
+                rowButton(g, label, right, y, mouseX, mouseY, top, bottom,
+                        () -> ClientState.send("claim", "quest", quest.id(), "reward", id));
+                right -= buttonWidth(label);
             }
+            fitted(g, Describe.reward(quest.id(), reward), x + 20, y + 4, right - x - 24, TEXT);
         }
-        return y;
+        y += 20;
+        for (int i = Math.max(0, (top - y) / 20); i < entries.size() && y + i * 20 < bottom; i++) {
+            int index = i;
+            int row = y + i * 20;
+            Map<String, Object> entry = entries.get(i);
+            icon(g, Describe.icon(entry), x + 16, row);
+            int end = x + width;
+            if (claimable) {
+                Component label = Component.translatable("milequests.action.take");
+                rowButton(g, label, end, row, mouseX, mouseY, top, bottom,
+                        () -> ClientState.send("claim", "quest", quest.id(), "reward", id, "choice", index));
+                end -= buttonWidth(label);
+            }
+            fitted(g, Describe.reward(null, entry), x + 36, row + 4, end - x - 40, MUTED);
+        }
     }
 
     // Input
@@ -833,7 +939,7 @@ final class QuestView extends View {
                     .add(Component.translatable("milequests.edit.deleteQuest"),
                             () -> confirm(x, y, () -> ClientState.send("deleteQuest", "id", node.id())));
         } else if (x < SIDEBAR) {
-            List<ChapterEntry> chapters = ClientState.book.chapterTree(collapsed);
+            List<ChapterEntry> chapters = sidebarChapters();
             int index = (y - TOP + clampedSidebarScroll(chapters.size())) / CHAPTER_ROW;
             if (y < TOP || y >= sidebarBottom() || index >= chapters.size()) {
                 return;
@@ -966,7 +1072,9 @@ final class QuestView extends View {
                     Set<String> seen = new HashSet<>();
                     String ancestor = Maps.str(data, "parent");
                     while (!ancestor.isEmpty() && seen.add(ancestor)) {
-                        collapsed.remove(ancestor);
+                        if (collapsed.remove(ancestor)) {
+                            sidebarBook = null;
+                        }
                         Chapter parent = ClientState.book.chapters().get(ancestor);
                         ancestor = parent == null ? "" : parent.parent();
                     }
