@@ -38,6 +38,19 @@ class ClientStateTest {
         assertFalse(ClientState.canEdit);
     }
 
+    @Test
+    void permissionChangesUpdateDiagnosticsWithoutReplacingTheBook() {
+        receive("book", "errors", List.of("broken quest"));
+        var book = ClientState.book;
+        receive("progress", "canEdit", true);
+        assertEquals(List.of("broken quest"), ClientState.errors);
+        receive("progress", "canEdit", false);
+        assertEquals(List.of(), ClientState.errors);
+        receive("progress", "canEdit", true, "errors", List.of("broken quest"));
+        assertEquals(List.of("broken quest"), ClientState.errors);
+        assertTrue(book == ClientState.book);
+    }
+
     private static void receive(String type, Object... keysAndValues) {
         Messages.encode(Messages.of(type, keysAndValues)).forEach(ClientState::receive);
     }

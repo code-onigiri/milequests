@@ -9,9 +9,23 @@ import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NodeShapeTest {
+    @Test
+    void cachedRowsMatchUncachedGeometryAcrossNodeSizes() {
+        for (String shape : Quest.SHAPES) {
+            for (int size = 12; size <= 72; size++) {
+                for (int y = -1; y <= size; y++) {
+                    var cached = NodeShape.row(shape, size, y);
+                    assertEquals(NodeShape.calculateRow(shape, size, y), cached);
+                    assertSame(cached, NodeShape.row(shape, size, y));
+                }
+            }
+        }
+    }
+
     @Test
     void hitTestingMatchesFilledRowsAndTheirInterior() {
         int x = 100;

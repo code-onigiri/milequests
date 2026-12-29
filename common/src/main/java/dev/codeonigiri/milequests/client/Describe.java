@@ -3,16 +3,18 @@ package dev.codeonigiri.milequests.client;
 import dev.codeonigiri.milequests.GameObjects;
 import dev.codeonigiri.milequests.data.Maps;
 import dev.codeonigiri.milequests.data.Quest;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
+import java.util.HashMap;
 import java.util.Map;
 
 /** How tasks and rewards look to the player. */
 final class Describe {
+    private static final Map<Item, ItemStack> FALLBACK_ICONS = new HashMap<>();
+
     private Describe() {
     }
 
@@ -59,15 +61,13 @@ final class Describe {
 
     private static Component item(Map<String, Object> entry) {
         String spec = Maps.str(entry, "item");
-        ItemStack stack = GameObjects.stack(spec);
+        ItemStack stack = GameObjects.icon(spec);
         return stack.isEmpty() || spec.startsWith("#") ? Component.literal(spec) : stack.getHoverName();
     }
 
     private static Component entity(String spec) {
-        ResourceLocation id = ResourceLocation.tryParse(spec);
-        return id != null && BuiltInRegistries.ENTITY_TYPE.containsKey(id)
-                ? BuiltInRegistries.ENTITY_TYPE.get(id).getDescription()
-                : Component.literal(spec);
+        var entity = GameObjects.entity(spec);
+        return entity == null ? Component.literal(spec) : entity.getDescription();
     }
 
     private static Component stat(String spec) {
@@ -77,11 +77,11 @@ final class Describe {
     }
 
     static ItemStack icon(Map<String, Object> entry) {
-        ItemStack named = GameObjects.stack(Maps.str(entry, "icon", Maps.str(entry, "item")));
+        ItemStack named = GameObjects.icon(Maps.str(entry, "icon", Maps.str(entry, "item")));
         if (!named.isEmpty()) {
             return named;
         }
-        return new ItemStack(switch (Maps.str(entry, "type")) {
+        return fallbackIcon(switch (Maps.str(entry, "type")) {
             case "checkbox" -> Items.WRITABLE_BOOK;
             case "kill" -> Items.IRON_SWORD;
             case "dimension" -> Items.ENDER_EYE;
@@ -96,10 +96,14 @@ final class Describe {
     }
 
     static ItemStack icon(Quest quest) {
-        ItemStack named = GameObjects.stack(Maps.str(quest.data(), "icon"));
+        ItemStack named = GameObjects.icon(Maps.str(quest.data(), "icon"));
         if (!named.isEmpty()) {
             return named;
         }
-        return quest.tasks().isEmpty() ? new ItemStack(Items.BOOK) : icon(quest.tasks().get(0));
+        return quest.tasksView().isEmpty() ? fallbackIcon(Items.BOOK) : icon(quest.tasksView().get(0));
+    }
+
+    static ItemStack fallbackIcon(Item item) {
+        return FALLBACK_ICONS.computeIfAbsent(item, ItemStack::new);
     }
 }

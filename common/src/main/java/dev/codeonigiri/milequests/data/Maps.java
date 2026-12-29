@@ -1,6 +1,7 @@
 package dev.codeonigiri.milequests.data;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -67,6 +68,22 @@ public final class Maps {
         Map<String, Object> result = new LinkedHashMap<>();
         source.forEach((key, value) -> result.put(String.valueOf(key), copyValue(value)));
         return result;
+    }
+
+    static Map<String, Object> readOnly(Map<?, ?> source) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        source.forEach((key, value) -> result.put(String.valueOf(key), readOnlyValue(value)));
+        return Collections.unmodifiableMap(result);
+    }
+
+    private static Object readOnlyValue(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            return readOnly(map);
+        }
+        if (value instanceof List<?> list) {
+            return list.stream().map(Maps::readOnlyValue).toList();
+        }
+        return value;
     }
 
     private static Object copyValue(Object value) {

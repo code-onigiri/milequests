@@ -3,13 +3,14 @@ package dev.codeonigiri.milequests.data;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
  * A quest, stored exactly as its file describes it. Keys this version does not know are kept, so
  * later features and importers can add their own without this version dropping them on save.
  */
-public record Quest(String id, String chapter, Map<String, Object> data) {
+public final class Quest {
     public static final String DEFAULT_SHAPE = "square";
     public static final List<String> SHAPES = List.of(
             DEFAULT_SHAPE, "rsquare", "circle", "diamond", "pentagon", "hexagon", "octagon");
@@ -18,6 +19,57 @@ public record Quest(String id, String chapter, Map<String, Object> data) {
     /** The entry fields that say what it is, as opposed to how much of it. */
     private static final List<String> IDENTITY = List.of(
             "type", "item", "consume", "entity", "stat", "dimension", "x", "y", "z", "command");
+
+    private final String id;
+    private final String chapter;
+    private final Map<String, Object> data;
+    private final List<String> dependencies;
+    private final List<Map<String, Object>> tasks;
+    private final List<Map<String, Object>> rewards;
+
+    public Quest(String id, String chapter, Map<String, Object> data) {
+        this.id = id;
+        this.chapter = chapter;
+        this.data = Maps.readOnly(data);
+        dependencies = List.copyOf(Maps.strings(this.data, "dependencies"));
+        tasks = entryView(this.data.get("tasks"));
+        rewards = entryView(this.data.get("rewards"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> entryView(Object value) {
+        return value instanceof List<?> list
+                ? list.stream().filter(Map.class::isInstance).map(entry -> (Map<String, Object>) entry).toList()
+                : List.of();
+    }
+
+    public String id() {
+        return id;
+    }
+
+    public String chapter() {
+        return chapter;
+    }
+
+    public Map<String, Object> data() {
+        return data;
+    }
+
+    @Override
+    public boolean equals(Object other) {
+        return other instanceof Quest quest && Objects.equals(id, quest.id)
+                && Objects.equals(chapter, quest.chapter) && data.equals(quest.data);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(id, chapter, data);
+    }
+
+    @Override
+    public String toString() {
+        return "Quest[id=" + id + ", chapter=" + chapter + ", data=" + data + "]";
+    }
 
     public static Quest of(String id, String chapter, Map<String, Object> source) {
         Map<String, Object> data = Maps.copy(source);
@@ -100,5 +152,17 @@ public record Quest(String id, String chapter, Map<String, Object> data) {
 
     public List<Map<String, Object>> rewards() {
         return Maps.maps(data, "rewards");
+    }
+
+    public List<String> dependenciesView() {
+        return dependencies;
+    }
+
+    public List<Map<String, Object>> tasksView() {
+        return tasks;
+    }
+
+    public List<Map<String, Object>> rewardsView() {
+        return rewards;
     }
 }
