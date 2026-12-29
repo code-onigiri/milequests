@@ -5,6 +5,7 @@ import dev.codeonigiri.milequests.data.Quest;
 import dev.codeonigiri.milequests.data.QuestBook;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -22,20 +23,32 @@ class KillTasksTest {
         Quest other = Quest.of("other", "chapter", Map.of("tasks", List.of(Map.of("type", "location"))));
         Quest kill = Quest.of("kill", "chapter", Map.of("tasks", List.of(Map.of("type", "kill"))));
 
-        List<KillTasks> indexed = KillTasks.index(book(mixed, other, kill));
-        assertEquals(List.of(mixed, kill), indexed.stream().map(KillTasks::quest).toList());
-        assertEquals(List.of(mixed.tasksView().get(0), mixed.tasksView().get(2)), indexed.get(0).tasks());
-        assertSame(kill.tasksView().get(0), indexed.get(1).tasks().get(0));
+        KillTasks<String> indexed = KillTasks.index(book(mixed, other, kill), spec -> spec);
+        List<KillTasks.Task> matching = matching(indexed, "minecraft:zombie", "#minecraft:undead");
+        matching.addAll(matching(indexed, "", ""));
+        assertEquals(List.of(mixed, mixed, kill), matching.stream().map(KillTasks.Task::quest).toList());
+        assertEquals(List.of(mixed.tasksView().get(0), mixed.tasksView().get(2)),
+                matching.subList(0, 2).stream().map(KillTasks.Task::data).toList());
+        assertSame(kill.tasksView().get(0), matching.get(2).data());
+        assertTrue(matching(indexed, "minecraft:creeper", "").isEmpty());
     }
 
     @Test
     void skipsEmptyAndNonKillBooksAndDoesNotKeepOldEntries() {
-        assertTrue(KillTasks.index(new QuestBook()).isEmpty());
+        assertTrue(KillTasks.index(new QuestBook(), spec -> spec).isEmpty());
         Quest quest = Quest.of("quest", "chapter", Map.of("tasks", List.of(Map.of("type", "kill"))));
-        assertEquals(1, KillTasks.index(book(quest)).size());
+        assertEquals(1, matching(KillTasks.index(book(quest), spec -> spec), "", "").size());
+        assertTrue(KillTasks.index(book(quest), spec -> null).isEmpty());
         Quest replacement = Quest.of("quest", "chapter",
                 Map.of("tasks", List.of(Map.of("type", "checkbox"), Map.of())));
-        assertTrue(KillTasks.index(book(replacement)).isEmpty());
+        assertTrue(KillTasks.index(book(replacement), spec -> spec).isEmpty());
+    }
+
+    private static List<KillTasks.Task> matching(KillTasks<String> indexed, String key, String tag) {
+        List<KillTasks.Task> result = new ArrayList<>();
+        indexed.visitCandidates(key, entry -> (!entry.spec().startsWith("#") || tag.equals(entry.spec()))
+                && result.add(entry));
+        return result;
     }
 
     private static QuestBook book(Quest... quests) {

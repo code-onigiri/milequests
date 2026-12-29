@@ -4,6 +4,20 @@ final class GraphEdge {
     private GraphEdge() {
     }
 
+    record Bounds(int minX, int minY, int maxX, int maxY) {
+        static Bounds between(int fromX, int fromY, int toX, int toY) {
+            return new Bounds(Math.min(fromX, toX), Math.min(fromY, toY), Math.max(fromX, toX), Math.max(fromY, toY));
+        }
+
+        boolean intersects(double left, double top, double right, double bottom) {
+            return maxX >= left && minX <= right && maxY >= top && minY <= bottom;
+        }
+    }
+
+    static double cullPadding(int stroke, double scale) {
+        return (stroke / 2 + 1) / scale;
+    }
+
     @FunctionalInterface
     interface Fill {
         void rectangle(int x1, int y1, int x2, int y2);

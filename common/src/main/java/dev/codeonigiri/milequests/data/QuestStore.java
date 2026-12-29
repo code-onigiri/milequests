@@ -13,6 +13,8 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -34,7 +36,7 @@ public final class QuestStore {
     private final Path lang;
     private QuestBook book = new QuestBook();
     private List<String> errors = new ArrayList<>();
-    private String fingerprint = "";
+    private List<FileStamp> fingerprint = List.of();
 
     public QuestStore(Path root) {
         this.chapters = root.resolve("chapters");
@@ -52,7 +54,7 @@ public final class QuestStore {
 
     /** Reloads if any file was added, removed or changed. */
     public boolean reloadIfChanged() {
-        String current = fingerprint();
+        List<FileStamp> current = fingerprint();
         if (current.equals(fingerprint)) {
             return false;
         }
@@ -64,7 +66,7 @@ public final class QuestStore {
         reload(fingerprint());
     }
 
-    private void reload(String current) {
+    private void reload(List<FileStamp> current) {
         fingerprint = current;
         List<String> failures = new ArrayList<>();
         List<Chapter> loaded = new ArrayList<>();
@@ -411,28 +413,33 @@ public final class QuestStore {
         }
     }
 
-    private String fingerprint() {
-        StringBuilder result = new StringBuilder();
+    private List<FileStamp> fingerprint() {
+        List<FileStamp> result = new ArrayList<>();
         for (Path dir : list(chapters)) {
-            result.append(dir).append('\n');
+            result.add(new FileStamp(dir, 0, null));
             for (Path file : list(dir)) {
-                appendFingerprint(result, file);
+                addStamp(result, file, false);
             }
         }
         for (Path file : list(lang)) {
-            if (isTranslationFile(file)) {
-                appendFingerprint(result, file);
+            if (file.getFileName().toString().endsWith(".json")) {
+                addStamp(result, file, true);
             }
         }
-        return result.toString();
+        return result;
     }
 
-    private static void appendFingerprint(StringBuilder result, Path file) {
-        result.append(file);
+    private static void addStamp(List<FileStamp> result, Path file, boolean skipDirectories) {
         try {
-            result.append(Files.size(file)).append(Files.getLastModifiedTime(file));
+            BasicFileAttributes attributes = Files.readAttributes(file, BasicFileAttributes.class);
+            if (!skipDirectories || !attributes.isDirectory()) {
+                result.add(new FileStamp(file, attributes.size(), attributes.lastModifiedTime()));
+            }
         } catch (IOException ignored) {
+            result.add(new FileStamp(file, 0, null));
         }
-        result.append('\n');
+    }
+
+    private record FileStamp(Path path, long size, FileTime modified) {
     }
 }

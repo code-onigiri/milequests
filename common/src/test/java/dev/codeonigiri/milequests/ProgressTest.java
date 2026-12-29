@@ -1,5 +1,6 @@
 package dev.codeonigiri.milequests;
 
+import com.google.gson.Gson;
 import dev.codeonigiri.milequests.data.Chapter;
 import dev.codeonigiri.milequests.data.Quest;
 import dev.codeonigiri.milequests.data.QuestBook;
@@ -12,11 +13,14 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -50,6 +54,37 @@ class ProgressTest {
         assertEquals(2, QuestEngine.value(progress, first, kills));
         assertEquals(List.of(first), QuestEngine.complete(book, progress));
         assertTrue(QuestEngine.isActive(progress, second));
+    }
+
+    @Test
+    void completionSkipsStableProgressAndRunsAfterChangesAndReload() {
+        QuestBook original = book();
+        Progress progress = new Progress();
+        assertEquals(List.of(), QuestEngine.completeIfNeeded(original, progress));
+        List<Quest> skipped = QuestEngine.completeIfNeeded(original, progress);
+        assertSame(skipped, QuestEngine.completeIfNeeded(original, progress));
+        assertFalse(QuestEngine.raise(progress, first, kills, 0));
+        assertSame(skipped, QuestEngine.completeIfNeeded(original, progress));
+        assertTrue(QuestEngine.raise(progress, first, kills, 1));
+        assertNotSame(skipped, QuestEngine.completeIfNeeded(original, progress));
+        assertSame(skipped, QuestEngine.completeIfNeeded(original, progress));
+        Quest taskless = Quest.of("a", "c", Map.of());
+        QuestBook reloaded = book(taskless);
+        assertEquals(List.of(taskless), QuestEngine.completeIfNeeded(reloaded, progress));
+        assertEquals(List.of(taskless), QuestEngine.completeIfNeeded(reloaded, new Progress()));
+    }
+
+    @Test
+    void joiningInvalidatesAStableTeamCompletionEvaluation() {
+        ProgressData data = new ProgressData();
+        ProgressData.Team team = data.create("red", "alice", "Alice");
+        QuestBook book = book();
+        QuestEngine.completeIfNeeded(book, team.progress);
+        Progress joining = data.progressOf("bob");
+        QuestEngine.raise(joining, first, kills, 2);
+        data.invite("alice", "bob");
+        assertSame(team, data.join("red", "bob", "Bob"));
+        assertEquals(List.of(first), QuestEngine.completeIfNeeded(book, team.progress));
     }
 
     @Test
@@ -114,5 +149,31 @@ class ProgressTest {
         data.leave("alice");
         assertNull(data.teamOf("alice"));
         assertTrue(data.teams.isEmpty());
+    }
+
+    @Test
+    void indexesUuidMembershipAfterLoadJoinAndLeaveWithoutChangingTheSave() {
+        UUID alice = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        UUID bob = UUID.fromString("00000000-0000-0000-0000-000000000002");
+        ProgressData original = new ProgressData();
+        assertNull(original.teamOf(alice));
+        assertSame(original.create("red", alice.toString(), "Alice"), original.teamOf(alice));
+        original.invite(alice.toString(), bob.toString());
+        Gson gson = new Gson();
+        String json = gson.toJson(original);
+        assertFalse(json.contains("teamsBy"));
+        ProgressData loaded = gson.fromJson(json, ProgressData.class);
+        loaded.rebuildTeamIndex();
+        ProgressData.Team team = loaded.teamOf(alice);
+        assertSame(loaded.teams.get("red"), team);
+        assertNull(loaded.teamOf(bob));
+        assertSame(team, loaded.join("red", bob.toString(), "Bob"));
+        assertSame(team.progress, loaded.progressOf(bob));
+        loaded.leave(alice.toString());
+        assertNull(loaded.teamOf(alice));
+        assertSame(team, loaded.teamOf(bob));
+        loaded.leave(bob.toString());
+        assertNull(loaded.teamOf(bob));
+        assertTrue(loaded.teams.isEmpty());
     }
 }

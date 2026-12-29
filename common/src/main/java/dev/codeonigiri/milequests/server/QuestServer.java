@@ -29,10 +29,9 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.stats.Stat;
-import net.minecraft.stats.StatType;
-import net.minecraft.stats.Stats;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.LevelResource;
 
@@ -66,7 +65,8 @@ public final class QuestServer {
     private final Set<String> outdated = new HashSet<>();
     private final BookSync bookSync = new BookSync();
     private final Map<UUID, Boolean> progressPermissions = new HashMap<>();
-    private List<KillTasks> killTasks;
+    private List<AutomaticTasks<ResourceLocation>> automaticTasks;
+    private KillTasks<ResourceLocation> killTasks;
     private boolean unsaved;
     private int ticks;
 
@@ -88,7 +88,11 @@ public final class QuestServer {
         }
         try {
             ProgressData loaded = GSON.fromJson(Files.readString(file, StandardCharsets.UTF_8), ProgressData.class);
-            return loaded != null ? loaded : new ProgressData();
+            if (loaded == null) {
+                return new ProgressData();
+            }
+            loaded.rebuildTeamIndex();
+            return loaded;
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -156,7 +160,8 @@ public final class QuestServer {
     }
 
     private void refreshBookState() {
-        killTasks = KillTasks.index(store.book());
+        automaticTasks = AutomaticTasks.index(store.book(), GameObjects::id);
+        killTasks = KillTasks.index(store.book(), GameObjects::id);
         bookSync.update(store.book(), store.errors());
         store.errors().forEach(error -> MileQuests.LOGGER.warn("Quest file not loaded: {}", error));
     }
@@ -181,9 +186,9 @@ public final class QuestServer {
         String id = player.getStringUUID();
         UUID uuid = player.getUUID();
         boolean editor = canEdit(player);
-        Progress progress = data.progressOf(id);
+        Progress progress = data.progressOf(uuid);
         Set<String> claimed = QuestEngine.claimedRewards(store.book(), progress, data.claimedBy(id));
-        ProgressData.Team team = data.teamOf(id);
+        ProgressData.Team team = data.teamOf(uuid);
         Map<String, Object> message = Messages.of("progress",
                 "tasks", progress.tasks,
                 "completed", List.copyOf(progress.completed),
@@ -222,26 +227,32 @@ public final class QuestServer {
         if (player.isSpectator()) {
             return;
         }
-        Progress progress = data.progressOf(player.getStringUUID());
-        Map<String, Long> itemCounts = new HashMap<>();
+        Progress progress = data.progressOf(player.getUUID());
+        AutomaticTasks.InventoryCounts<Item> itemCounts = null;
+        ResourceLocation dimension = player.level().dimension().location();
         boolean changed = false;
-        for (Quest quest : store.book().quests().values()) {
-            if (!QuestEngine.isActive(progress, quest)) {
+        for (AutomaticTasks<ResourceLocation> entry : automaticTasks) {
+            if (!QuestEngine.isActive(progress, entry.quest())) {
                 continue;
             }
-            for (Map<String, Object> task : quest.tasksView()) {
-                if (QuestEngine.value(progress, quest, task) >= QuestEngine.required(task)) {
+            for (var task : entry.tasks()) {
+                if (QuestEngine.value(progress, task.key(), task.required()) >= task.required()) {
                     continue;
                 }
-                long value = switch (Maps.str(task, "type")) {
-                    case "item" -> Maps.bool(task, "consume") ? 0
-                            : itemCounts.computeIfAbsent(Maps.str(task, "item"), spec -> countItems(player, spec));
-                    case "dimension" -> inDimension(player, task) ? 1 : 0;
-                    case "location" -> atLocation(player, task) ? 1 : 0;
-                    case "stat" -> stat(player, Maps.str(task, "stat"));
-                    default -> 0;
+                if (task.kind() == AutomaticTasks.Kind.ITEM && itemCounts == null) {
+                    itemCounts = countInventory(player);
+                }
+                long value = switch (task.kind()) {
+                    case ITEM -> countItems(itemCounts, task.spec());
+                    case DIMENSION -> dimension.equals(task.dimension()) ? 1 : 0;
+                    case LOCATION -> dimension.equals(task.dimension())
+                            && player.distanceToSqr(task.x(), task.y(), task.z()) <= task.radiusSquared() ? 1 : 0;
+                    case STAT -> {
+                        var stat = GameObjects.stat(task.spec());
+                        yield stat == null ? 0 : player.getStats().getValue(stat);
+                    }
                 };
-                changed |= QuestEngine.raise(progress, quest, task, value);
+                changed |= QuestEngine.raise(progress, task.key(), task.required(), value);
             }
         }
         update(player, progress, changed);
@@ -251,20 +262,19 @@ public final class QuestServer {
         if (killTasks.isEmpty()) {
             return;
         }
-        Progress progress = data.progressOf(player.getStringUUID());
-        boolean changed = false;
-        for (KillTasks entry : killTasks) {
+        Progress progress = data.progressOf(player.getUUID());
+        EntityType<?> type = entity.getType();
+        boolean changed = killTasks.visitCandidates(BuiltInRegistries.ENTITY_TYPE.getKey(type), entry -> {
             Quest quest = entry.quest();
             if (!QuestEngine.isActive(progress, quest)) {
-                continue;
+                return false;
             }
-            for (Map<String, Object> task : entry.tasks()) {
-                long current = QuestEngine.value(progress, quest, task);
-                if (current < QuestEngine.required(task) && GameObjects.matches(entity.getType(), Maps.str(task, "entity"))) {
-                    changed |= QuestEngine.raise(progress, quest, task, current + 1);
-                }
-            }
-        }
+            Map<String, Object> task = entry.data();
+            long current = QuestEngine.value(progress, quest, task);
+            return current < QuestEngine.required(task)
+                    && (!entry.spec().startsWith("#") || GameObjects.matches(type, entry.spec()))
+                    && QuestEngine.raise(progress, quest, task, current + 1);
+        });
         if (changed) {
             update(player, progress, true);
         }
@@ -272,7 +282,7 @@ public final class QuestServer {
 
     /** Completes what can be completed and marks everyone who shares this progress for a resync. */
     private void update(ServerPlayer player, Progress progress, boolean changed) {
-        List<Quest> completed = QuestEngine.complete(store.book(), progress);
+        List<Quest> completed = QuestEngine.completeIfNeeded(store.book(), progress);
         if (!changed && completed.isEmpty()) {
             return;
         }
@@ -286,7 +296,7 @@ public final class QuestServer {
     }
 
     private List<ServerPlayer> sharing(ServerPlayer player) {
-        ProgressData.Team team = data.teamOf(player.getStringUUID());
+        ProgressData.Team team = data.teamOf(player.getUUID());
         if (team == null) {
             return List.of(player);
         }
@@ -295,48 +305,17 @@ public final class QuestServer {
                 .toList();
     }
 
-    private static long countItems(ServerPlayer player, String spec) {
-        long count = 0;
-        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
-            ItemStack stack = player.getInventory().getItem(i);
-            if (GameObjects.matches(stack, spec)) {
-                count += stack.getCount();
-            }
-        }
-        return count;
+    private static AutomaticTasks.InventoryCounts<Item> countInventory(ServerPlayer player) {
+        var inventory = player.getInventory();
+        return AutomaticTasks.InventoryCounts.capture(inventory.getContainerSize(), inventory::getItem,
+                stack -> stack.isEmpty() ? null : stack.getItem(), ItemStack::getCount);
     }
 
-    private static boolean inDimension(ServerPlayer player, Map<String, Object> task) {
-        return player.level().dimension().location().equals(GameObjects.id(Maps.str(task, "dimension")));
-    }
-
-    private static boolean atLocation(ServerPlayer player, Map<String, Object> task) {
-        double radius = Math.max(0, Maps.decimal(task, "radius", 1));
-        return inDimension(player, task) && player.distanceToSqr(
-                Maps.decimal(task, "x", 0) + 0.5,
-                Maps.decimal(task, "y", 0),
-                Maps.decimal(task, "z", 0) + 0.5) <= radius * radius;
-    }
-
-    /** A custom stat such as {@code minecraft:jump}, or {@code <stat type>/<id>} for the others. */
-    private static long stat(ServerPlayer player, String spec) {
-        int slash = spec.indexOf('/');
-        if (slash > 0) {
-            ResourceLocation typeId = GameObjects.id(spec.substring(0, slash));
-            StatType<?> type = typeId == null ? null : BuiltInRegistries.STAT_TYPE.get(typeId);
-            if (type != null) {
-                return stat(player, type, GameObjects.id(spec.substring(slash + 1)));
-            }
-        }
-        return stat(player, Stats.CUSTOM, GameObjects.id(spec));
-    }
-
-    private static <T> long stat(ServerPlayer player, StatType<T> type, ResourceLocation id) {
-        if (id == null || !type.getRegistry().containsKey(id)) {
-            return 0;
-        }
-        Stat<T> stat = type.get(type.getRegistry().get(id));
-        return player.getStats().getValue(stat);
+    private static long countItems(AutomaticTasks.InventoryCounts<Item> counts, String spec) {
+        return counts.count(spec, key -> {
+            GameObjects.ItemSpec item = GameObjects.itemSpec(key);
+            return item.tag() == null ? counts.exact(item.item()) : counts.matching(item::matchesTag);
+        });
     }
 
     // Client requests
@@ -371,7 +350,7 @@ public final class QuestServer {
 
     private void submit(ServerPlayer player, Map<String, Object> message) {
         Quest quest = store.book().quests().get(Maps.str(message, "quest"));
-        Progress progress = data.progressOf(player.getStringUUID());
+        Progress progress = data.progressOf(player.getUUID());
         if (quest == null || !QuestEngine.isActive(progress, quest)) {
             return;
         }
@@ -394,7 +373,7 @@ public final class QuestServer {
 
     private void check(ServerPlayer player, Map<String, Object> message) {
         Quest quest = store.book().quests().get(Maps.str(message, "quest"));
-        Progress progress = data.progressOf(player.getStringUUID());
+        Progress progress = data.progressOf(player.getUUID());
         if (quest == null || !QuestEngine.isActive(progress, quest)) {
             return;
         }
@@ -410,7 +389,7 @@ public final class QuestServer {
             return;
         }
         String id = player.getStringUUID();
-        Progress progress = data.progressOf(id);
+        Progress progress = data.progressOf(player.getUUID());
         Map<String, Object> reward = entry(quest.rewardsView(), Maps.str(message, "reward"));
         if (reward == null || !QuestEngine.canClaim(progress, data.claimedBy(id), quest, reward)) {
             return;
@@ -428,9 +407,11 @@ public final class QuestServer {
         data.claimedBy(id).add(key);
         if (Maps.bool(reward, "team")) {
             progress.teamClaimed.add(key);
+            sharing(player).forEach(member -> outdated.add(member.getStringUUID()));
+        } else {
+            outdated.add(id);
         }
         unsaved = true;
-        sharing(player).forEach(member -> outdated.add(member.getStringUUID()));
         switch (Maps.str(reward, "type")) {
             case "choice" -> give(player, choice);
             case "random" -> roll(player, reward);

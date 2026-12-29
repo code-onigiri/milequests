@@ -18,12 +18,18 @@ import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 
 final class RegistryPicker extends View {
     private static final int ROW = 24;
     private static final int LIST_TOP = 54;
+    private static final Map<EntryType.Kind, List<Choice>> CACHED_CHOICES = new EnumMap<>(EntryType.Kind.class);
+    private static String cachedLanguage;
+    private static int cachedRegistryGeneration;
+    private static int cachedPickerRevision;
 
     private record Choice(String id, String name, ItemStack icon, String index) {
         Choice(String id, String name, ItemStack icon) {
@@ -68,6 +74,23 @@ final class RegistryPicker extends View {
     }
 
     private static List<Choice> choices(EntryType.Kind kind) {
+        if (kind == EntryType.Kind.DIMENSION) {
+            return loadChoices(kind);
+        }
+        String language = Minecraft.getInstance().getLanguageManager().getSelected();
+        int registryGeneration = GameObjects.registryGeneration();
+        int pickerRevision = ClientState.pickerRevision;
+        if (!language.equals(cachedLanguage) || registryGeneration != cachedRegistryGeneration
+                || pickerRevision != cachedPickerRevision) {
+            CACHED_CHOICES.clear();
+            cachedLanguage = language;
+            cachedRegistryGeneration = registryGeneration;
+            cachedPickerRevision = pickerRevision;
+        }
+        return CACHED_CHOICES.computeIfAbsent(kind, RegistryPicker::loadChoices);
+    }
+
+    private static List<Choice> loadChoices(EntryType.Kind kind) {
         List<Choice> choices = new ArrayList<>();
         switch (kind) {
             case ITEM -> {
@@ -130,7 +153,7 @@ final class RegistryPicker extends View {
             default -> throw new IllegalArgumentException(kind.name());
         }
         choices.sort(Comparator.comparing(Choice::name, String.CASE_INSENSITIVE_ORDER).thenComparing(Choice::id));
-        return choices;
+        return List.copyOf(choices);
     }
 
     private int rows() {

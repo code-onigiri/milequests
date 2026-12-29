@@ -51,6 +51,15 @@ class ClientStateTest {
         assertTrue(book == ClientState.book);
     }
 
+    @Test
+    void resourceReloadAndConnectionResetInvalidatePickerChoices() {
+        int revision = ClientState.pickerRevision;
+        ClientState.resourcesReloaded();
+        assertEquals(revision + 1, ClientState.pickerRevision);
+        ClientState.reset();
+        assertEquals(revision + 2, ClientState.pickerRevision);
+    }
+
     private static void receive(String type, Object... keysAndValues) {
         Messages.encode(Messages.of(type, keysAndValues)).forEach(ClientState::receive);
     }

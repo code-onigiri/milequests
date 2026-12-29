@@ -12,10 +12,12 @@ public final class Progress {
     public Set<String> completed = new HashSet<>();
     /** Keys of rewards that only one member of a team may claim. */
     public Set<String> teamClaimed = new HashSet<>();
+    transient Object evaluatedBook;
 
     public void merge(Progress other) {
         other.tasks.forEach((key, value) -> tasks.merge(key, value, Math::max));
         completed.addAll(other.completed);
         teamClaimed.addAll(other.teamClaimed);
+        evaluatedBook = null;
     }
 }

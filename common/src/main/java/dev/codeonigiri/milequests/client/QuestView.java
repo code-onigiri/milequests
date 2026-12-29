@@ -30,19 +30,21 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 
+import static dev.codeonigiri.milequests.client.ChapterLayout.GRID;
+import static dev.codeonigiri.milequests.client.ChapterLayout.NODE;
+
 /** The quest book: chapter list, quest tree and the panel of the opened quest. */
 final class QuestView extends View {
     private static final int SIDEBAR = 120;
     private static final int TOP = 20;
     private static final int CHAPTER_ROW = 22;
     private static final int CHAPTER_TOGGLE = 10;
-    private static final int GRID = 32;
-    private static final int NODE = 24;
     private static final int GUIDE_ROW = 36;
     private static final int ZOOM_MARGIN = 4;
     private static final int ZOOM_GAP = 2;
     private static final Component ZOOM_OUT = Component.literal("-");
     private static final Component ZOOM_IN = Component.literal("+");
+    private static final Component CLAIMABLE = Component.literal("!");
 
     private String chapterId = "";
     private final Set<String> collapsed = new HashSet<>();
@@ -58,6 +60,9 @@ final class QuestView extends View {
     private int guideScroll;
     private QuestBook sidebarBook;
     private List<ChapterEntry> sidebarChapters;
+    private final ChapterLayout.Cache treeLayout = new ChapterLayout.Cache();
+    private final List<ChapterLayout.Node> visibleNodes = new ArrayList<>();
+    private TooltipSnapshot tooltipSnapshot;
     private DetailLayout detailLayout;
     private GuideSnapshot guideSnapshot;
     private final InventorySnapshot guideInventory = new InventorySnapshot();
@@ -120,18 +125,6 @@ final class QuestView extends View {
         centred = false;
     }
 
-    private static int nodeSize(Quest quest) {
-        return Math.max(12, (int) Math.round(NODE * quest.size()));
-    }
-
-    private static int nodeCenterX(Quest quest) {
-        return quest.x() * GRID;
-    }
-
-    private static int nodeCenterY(Quest quest) {
-        return quest.y() * GRID;
-    }
-
     private boolean inCanvas(double x, double y) {
         return inside(x, y, SIDEBAR, TOP, width - SIDEBAR, height - TOP);
     }
@@ -149,57 +142,41 @@ final class QuestView extends View {
         if (chapter == null || !inCanvas(x, y)) {
             return null;
         }
-        double worldX = viewport.worldX(x);
-        double worldY = viewport.worldY(y);
-        Quest hit = null;
-        for (Quest quest : chapter.quests().values()) {
-            int size = nodeSize(quest);
-            int left = nodeCenterX(quest) - size / 2;
-            int top = nodeCenterY(quest) - size / 2;
-            if (inside(worldX, worldY, left, top, size, size)
-                    && NodeShape.contains(quest.shape(), left, top, size, worldX, worldY)) {
-                hit = quest;
-            }
-        }
-        return hit;
+        ChapterLayout layout = treeLayout.get(ClientState.book, chapter);
+        return ChapterLayout.nodeAt(layout.nodes(), viewport.worldX(x), viewport.worldY(y));
     }
 
     private Quest tree(GuiGraphics g, Chapter chapter, int mouseX, int mouseY) {
+        ChapterLayout layout = treeLayout.get(ClientState.book, chapter);
         if (!centred) {
             centred = true;
-            var quests = chapter.quests().values();
-            int minX = quests.stream().mapToInt(Quest::x).min().orElse(0);
-            int maxX = quests.stream().mapToInt(Quest::x).max().orElse(0);
-            int minY = quests.stream().mapToInt(Quest::y).min().orElse(0);
-            int maxY = quests.stream().mapToInt(Quest::y).max().orElse(0);
-            viewport.center(((double) minX + maxX) * GRID / 2, ((double) minY + maxY) * GRID / 2,
-                    canvasCenterX(), canvasCenterY());
+            viewport.center(layout.centerX(), layout.centerY(), canvasCenterX(), canvasCenterY());
         }
-        g.enableScissor(SIDEBAR, TOP, width, height);
-        edges(g, chapter);
-        Quest hovered = nodeAt(mouseX, mouseY);
         double left = viewport.worldX(SIDEBAR);
         double top = viewport.worldY(TOP);
         double right = viewport.worldX(width);
         double bottom = viewport.worldY(height);
+        layout.visibleNodes(left, top, right, bottom, visibleNodes);
+        Quest hovered = inCanvas(mouseX, mouseY)
+                ? ChapterLayout.nodeAt(visibleNodes, viewport.worldX(mouseX), viewport.worldY(mouseY)) : null;
+        g.enableScissor(SIDEBAR, TOP, width, height);
+        edges(g, layout.edges(), left, top, right, bottom);
         g.pose().pushPose();
         g.pose().translate(viewport.offsetX(), viewport.offsetY(), 0);
         float zoom = (float) viewport.scale();
         g.pose().scale(zoom, zoom, 1);
-        for (Quest quest : chapter.quests().values()) {
-            int size = nodeSize(quest);
-            int centerX = nodeCenterX(quest);
-            int centerY = nodeCenterY(quest);
-            int x = centerX - size / 2;
-            int y = centerY - size / 2;
-            if (x + size <= left || x >= right || y + size <= top || y - 2 >= bottom) {
-                continue;
-            }
-            String shape = quest.shape();
+        for (ChapterLayout.Node node : visibleNodes) {
+            Quest quest = node.quest();
+            int size = node.size();
+            int centerX = node.centerX();
+            int centerY = node.centerY();
+            int x = node.x();
+            int y = node.y();
+            String shape = node.shape();
             boolean done = ClientState.progress.completed.contains(quest.id());
-            boolean unlocked = QuestEngine.isUnlocked(ClientState.progress, quest);
+            boolean unlocked = done || QuestEngine.isUnlocked(ClientState.progress, quest);
             boolean over = quest == hovered;
-            boolean claimable = claimable(quest);
+            boolean claimable = claimable(quest, done);
             int edge = quest.id().equals(linking) ? 0xFF6BB8FF
                     : claimable ? GOLD : done ? GOOD : unlocked ? 0xFFD8D8D8 : EDGE;
             NodeShape.draw(g, shape, x, y, size, over ? 0xFF4A4A56 : done ? 0xFF23382A : 0xFF2C2C32, edge);
@@ -219,12 +196,12 @@ final class QuestView extends View {
                 NodeShape.fillInterior(g, shape, x, y, size, 0xA0101014);
             }
             if (claimable) {
-                text(g, Component.literal("!"), x + size - 4, y - 2, GOLD);
+                text(g, CLAIMABLE, x + size - 4, y - 2, GOLD);
             }
             g.pose().popPose();
         }
         g.pose().popPose();
-        if (chapter.quests().isEmpty()) {
+        if (layout.nodes().isEmpty()) {
             text(g, Component.translatable(editing ? "milequests.empty.edit" : "milequests.empty.chapter"),
                     SIDEBAR + 10, TOP + 10, MUTED);
         }
@@ -267,41 +244,64 @@ final class QuestView extends View {
     }
 
     @SuppressWarnings("deprecation")
-    private void edges(GuiGraphics g, Chapter chapter) {
+    private void edges(GuiGraphics g, List<ChapterLayout.Edge> edges,
+            double left, double top, double right, double bottom) {
+        if (edges.isEmpty()) {
+            return;
+        }
         int stroke = viewport.screenStroke(2);
+        double padding = GraphEdge.cullPadding(stroke, viewport.scale());
         g.drawManaged(() -> {
-            for (Quest quest : chapter.quests().values()) {
-                for (String dependency : quest.dependenciesView()) {
-                    Quest from = chapter.quests().get(dependency);
-                    if (from != null) {
-                        int color = ClientState.progress.completed.contains(dependency) ? 0xFF4E9E4E : 0xFF5A5A62;
-                        GraphEdge.draw(viewport.screenX(nodeCenterX(from)), viewport.screenY(nodeCenterY(from)),
-                                viewport.screenX(nodeCenterX(quest)), viewport.screenY(nodeCenterY(quest)),
-                                stroke, SIDEBAR, TOP, width, height, (x1, y1, x2, y2) -> g.fill(x1, y1, x2, y2, color));
-                    }
+            for (ChapterLayout.Edge edge : edges) {
+                if (edge.bounds().intersects(left - padding, top - padding, right + padding, bottom + padding)) {
+                    int color = ClientState.progress.completed.contains(edge.dependency()) ? 0xFF4E9E4E : 0xFF5A5A62;
+                    GraphEdge.draw(viewport.screenX(edge.from().centerX()), viewport.screenY(edge.from().centerY()),
+                            viewport.screenX(edge.to().centerX()), viewport.screenY(edge.to().centerY()),
+                            stroke, SIDEBAR, TOP, width, height, (x1, y1, x2, y2) -> g.fill(x1, y1, x2, y2, color));
                 }
             }
         });
     }
 
-    private boolean claimable(Quest quest) {
-        return quest.rewardsView().stream()
-                .anyMatch(reward -> QuestEngine.canClaim(ClientState.progress, ClientState.claimed, quest, reward));
+    private boolean claimable(Quest quest, boolean done) {
+        if (done) {
+            for (Map<String, Object> reward : quest.rewardsView()) {
+                if (QuestEngine.canClaim(ClientState.progress, ClientState.claimed, quest, reward)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private void tooltip(GuiGraphics g, Quest quest, int mouseX, int mouseY) {
-        List<Component> lines = new ArrayList<>();
+        QuestBook book = ClientState.book;
+        Progress progress = ClientState.progress;
+        String locale = QuestText.locale();
+        if (tooltipSnapshot == null || tooltipSnapshot.quest() != quest || tooltipSnapshot.book() != book
+                || tooltipSnapshot.progress() != progress || !tooltipSnapshot.locale().equals(locale)) {
+            tooltipSnapshot = new TooltipSnapshot(quest, book, progress, locale, tooltipLines(quest));
+        }
+        g.renderComponentTooltip(font(), tooltipSnapshot.lines(), mouseX, mouseY);
+    }
+
+    private List<Component> tooltipLines(Quest quest) {
+        List<Component> lines = new ArrayList<>(3);
         lines.add(title(quest));
         String subtitle = QuestText.subtitle(quest);
         if (!subtitle.isEmpty()) {
             lines.add(Component.literal(subtitle));
         }
         boolean done = ClientState.progress.completed.contains(quest.id());
-        lines.add(Component.translatable(claimable(quest) ? "milequests.state.claimable"
+        lines.add(Component.translatable(claimable(quest, done) ? "milequests.state.claimable"
                 : done ? "milequests.state.completed"
                 : QuestEngine.isUnlocked(ClientState.progress, quest) ? "milequests.state.available"
                 : "milequests.state.locked"));
-        g.renderComponentTooltip(font(), lines, mouseX, mouseY);
+        return lines;
+    }
+
+    private record TooltipSnapshot(Quest quest, QuestBook book, Progress progress, String locale,
+            List<Component> lines) {
     }
 
     private static Component title(Quest quest) {
@@ -710,6 +710,7 @@ final class QuestView extends View {
 
     void invalidateLayout() {
         detailLayout = null;
+        tooltipSnapshot = null;
     }
 
     private record DetailLayout(QuestBook book, String questId, String locale, int width, String subtitle,

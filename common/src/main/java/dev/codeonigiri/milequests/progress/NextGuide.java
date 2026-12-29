@@ -7,7 +7,6 @@ import dev.codeonigiri.milequests.data.QuestBook;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -30,15 +29,9 @@ public final class NextGuide {
 
     public static List<Suggestion> suggest(QuestBook book, Progress progress, Set<String> claimed,
             ToLongFunction<String> inventoryCount, ToLongFunction<String> submitCount) {
-        Map<String, Integer> dependents = new HashMap<>();
-        for (Quest quest : book.quests().values()) {
-            for (String dependency : new HashSet<>(quest.dependenciesView())) {
-                dependents.merge(dependency, 1, Integer::sum);
-            }
-        }
         List<Suggestion> suggestions = new ArrayList<>();
         for (Quest quest : book.quests().values()) {
-            int unlocks = dependents.getOrDefault(quest.id(), 0);
+            int unlocks = book.dependentCount(quest.id());
             if (progress.completed.contains(quest.id())) {
                 if (quest.rewardsView().stream().anyMatch(reward -> QuestEngine.canClaim(progress, claimed, quest, reward))) {
                     int tasks = quest.tasksView().size();
