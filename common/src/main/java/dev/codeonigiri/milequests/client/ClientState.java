@@ -53,6 +53,7 @@ public final class ClientState {
                 }
                 case "progress" -> readProgress(message);
                 case "open" -> open();
+                case "completed" -> QuestText.showCompletion(Maps.str(message, "quest"), Maps.str(message, "title"));
                 default -> {
                 }
             }
@@ -71,7 +72,11 @@ public final class ClientState {
         canEdit = Maps.bool(message, "canEdit");
     }
 
-    public static void open() {
+    public static void requestOpen() {
+        send("open");
+    }
+
+    private static void open() {
         if (questView == null) {
             questView = new QuestView();
         }

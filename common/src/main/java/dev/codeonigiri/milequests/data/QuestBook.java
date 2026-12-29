@@ -14,11 +14,17 @@ import java.util.Deque;
 public final class QuestBook {
     private final Map<String, Chapter> chapters = new LinkedHashMap<>();
     private final Map<String, Quest> quests = new LinkedHashMap<>();
+    private final Map<String, Map<String, String>> translations = new LinkedHashMap<>();
 
     public QuestBook() {
     }
 
     public QuestBook(List<Chapter> source) {
+        this(source, Map.of());
+    }
+
+    QuestBook(List<Chapter> source, Map<String, Map<String, String>> locales) {
+        locales.forEach((locale, values) -> translations.put(locale, Map.copyOf(values)));
         source.stream()
                 .sorted(Comparator.comparingLong(Chapter::order).thenComparing(Chapter::id))
                 .forEach(chapter -> {
@@ -33,6 +39,19 @@ public final class QuestBook {
 
     public Map<String, Quest> quests() {
         return quests;
+    }
+
+    public Map<String, String> translations(String locale) {
+        return translations.getOrDefault(locale, Map.of());
+    }
+
+    public String text(String locale, String key, String fallback) {
+        String local = translations(locale).getOrDefault(key, "");
+        if (!local.isEmpty()) {
+            return local;
+        }
+        String english = translations(Translations.DEFAULT_LOCALE).getOrDefault(key, "");
+        return english.isEmpty() ? fallback : english;
     }
 
     /** Whether giving {@code quest} these dependencies would make it depend on itself. */
@@ -69,6 +88,7 @@ public final class QuestBook {
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("chapters", list);
+        result.put("translations", Maps.copy(translations));
         return result;
     }
 
@@ -86,6 +106,14 @@ public final class QuestBook {
             }
             chapters.add(chapter);
         }
-        return new QuestBook(chapters);
+        Map<String, Map<String, String>> locales = new LinkedHashMap<>();
+        if (source.get("translations") instanceof Map<?, ?> values) {
+            values.forEach((locale, entries) -> {
+                if (locale instanceof String code && Ids.isValid(code) && entries instanceof Map<?, ?> map) {
+                    locales.put(code, Translations.strings(map));
+                }
+            });
+        }
+        return new QuestBook(chapters, locales);
     }
 }

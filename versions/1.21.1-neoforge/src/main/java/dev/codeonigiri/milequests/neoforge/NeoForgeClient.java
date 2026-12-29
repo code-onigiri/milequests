@@ -24,8 +24,8 @@ final class NeoForgeClient {
         modBus.addListener((RegisterKeyMappingsEvent event) -> event.register(OPEN));
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post event) -> {
             while (OPEN.consumeClick()) {
-                if (Minecraft.getInstance().screen == null) {
-                    ClientState.open();
+                if (Minecraft.getInstance().screen == null && Minecraft.getInstance().player != null) {
+                    ClientState.requestOpen();
                 }
             }
         });

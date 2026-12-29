@@ -28,8 +28,12 @@ class ProgressTest {
             "tasks", List.of(Map.of("type", "checkbox"))));
 
     private QuestBook book() {
+        return book(first);
+    }
+
+    private QuestBook book(Quest firstQuest) {
         Chapter chapter = new Chapter("c", Map.of());
-        chapter.quests().put("a", first);
+        chapter.quests().put("a", firstQuest);
         chapter.quests().put("b", second);
         return new QuestBook(List.of(chapter));
     }
@@ -68,6 +72,26 @@ class ProgressTest {
         assertTrue(QuestEngine.canClaim(progress, claimed, first, reward));
         progress.teamClaimed.add("a/r");
         assertFalse(QuestEngine.canClaim(progress, claimed, first, reward));
+    }
+
+    @Test
+    void rewardSnapshotUsesTheCurrentRewardScope() {
+        Progress progress = new Progress();
+        progress.completed.add("a");
+        assertEquals(Set.of(), QuestEngine.claimedRewards(book(), progress, Set.of()));
+
+        progress.teamClaimed.addAll(Set.of("a/r", "removed/r"));
+        Set<String> bobClaims = Set.of("a/emerald");
+        assertEquals(Set.of("a/r", "a/emerald"), QuestEngine.claimedRewards(book(), progress, bobClaims));
+
+        Map<String, Object> personalReward = Map.of("id", "r", "type", "xp");
+        Quest edited = Quest.of("a", "c", Map.of("rewards", List.of(personalReward)));
+        QuestBook editedBook = book(edited);
+        Set<String> bobSnapshot = QuestEngine.claimedRewards(editedBook, progress, bobClaims);
+        assertEquals(bobClaims, bobSnapshot);
+        assertTrue(QuestEngine.canClaim(progress, bobSnapshot, edited, personalReward));
+        assertEquals(Set.of("a/r"), QuestEngine.claimedRewards(editedBook, progress, Set.of("a/r")));
+        assertEquals(Set.of("a/r", "removed/r"), progress.teamClaimed);
     }
 
     @Test

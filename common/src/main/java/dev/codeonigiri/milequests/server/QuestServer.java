@@ -13,6 +13,7 @@ import dev.codeonigiri.milequests.data.Maps;
 import dev.codeonigiri.milequests.data.Quest;
 import dev.codeonigiri.milequests.data.QuestBook;
 import dev.codeonigiri.milequests.data.QuestStore;
+import dev.codeonigiri.milequests.data.Translations;
 import dev.codeonigiri.milequests.importer.BetterQuestingImporter;
 import dev.codeonigiri.milequests.importer.FtbQuestsImporter;
 import dev.codeonigiri.milequests.importer.ImportResult;
@@ -159,8 +160,7 @@ public final class QuestServer {
     private void sendProgress(ServerPlayer player) {
         String id = player.getStringUUID();
         Progress progress = data.progressOf(id);
-        Set<String> claimed = new HashSet<>(data.claimedBy(id));
-        claimed.addAll(progress.teamClaimed);
+        Set<String> claimed = QuestEngine.claimedRewards(store.book(), progress, data.claimedBy(id));
         ProgressData.Team team = data.teamOf(id);
         send(player, Messages.of("progress",
                 "tasks", progress.tasks,
@@ -233,7 +233,7 @@ public final class QuestServer {
         for (ServerPlayer member : sharing(player)) {
             outdated.add(member.getStringUUID());
             for (Quest quest : completed) {
-                member.sendSystemMessage(Component.translatable("milequests.completed", quest.title()));
+                send(member, Messages.of("completed", "quest", quest.id(), "title", quest.title()));
             }
         }
     }
@@ -309,10 +309,11 @@ public final class QuestServer {
 
     private void handle(ServerPlayer player, Map<String, Object> message) {
         switch (Maps.str(message, "type")) {
+            case "open" -> open(player);
             case "submit" -> submit(player, message);
             case "check" -> check(player, message);
             case "claim" -> claim(player, message);
-            case "saveChapter", "saveQuest", "deleteChapter", "deleteQuest" -> edit(player, message);
+            case "saveChapter", "saveQuest", "deleteChapter", "deleteQuest", "saveTranslations" -> edit(player, message);
             default -> MileQuests.LOGGER.warn("Unknown message from {}", player.getGameProfile().getName());
         }
     }
@@ -456,6 +457,11 @@ public final class QuestServer {
                 store.requireQuestUnchanged(id, message.get("base"));
                 store.saveQuest(Maps.str(message, "chapter"), id, content);
             }
+            case "saveTranslations" -> {
+                String locale = Maps.str(message, "locale");
+                store.requireTranslationsUnchanged(locale, message.get("base"));
+                store.saveTranslations(locale, Translations.strings(content));
+            }
             case "deleteChapter" -> store.deleteChapter(id);
             default -> store.deleteQuest(id);
         }
@@ -485,6 +491,16 @@ public final class QuestServer {
                         .then(importCommand(current, "ftbquests", "ftbquests/quests", FtbQuestsImporter::importFrom))
                         .then(importCommand(current, "betterquesting", "betterquesting/DefaultQuests.json",
                                 BetterQuestingImporter::importFrom)))
+                .then(Commands.literal("lang").requires(source -> source.hasPermission(2))
+                        .then(Commands.literal("export")
+                                .executes(context -> current.get().exportTranslations(context.getSource(), Translations.DEFAULT_LOCALE))
+                                .then(Commands.argument("locale", StringArgumentType.word())
+                                        .executes(context -> current.get().exportTranslations(context.getSource(),
+                                                StringArgumentType.getString(context, "locale")))))
+                        .then(Commands.literal("missing")
+                                .then(Commands.argument("locale", StringArgumentType.word())
+                                        .executes(context -> current.get().missingTranslations(context.getSource(),
+                                                StringArgumentType.getString(context, "locale"))))))
                 .then(Commands.literal("team")
                         .then(Commands.literal("create")
                                 .then(Commands.argument("name", StringArgumentType.word())
@@ -541,6 +557,36 @@ public final class QuestServer {
             }
         }
         return 1;
+    }
+
+    private int exportTranslations(CommandSourceStack source, String locale) {
+        try {
+            if (store.reloadIfChanged()) {
+                bookChanged();
+            }
+            QuestStore.TranslationExport result = store.exportTranslations(locale);
+            bookChanged();
+            source.sendSuccess(() -> Component.translatable("milequests.lang.exported",
+                    result.added(), result.total(), result.file().toString()), false);
+            return 1;
+        } catch (IllegalArgumentException | UncheckedIOException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+    }
+
+    private int missingTranslations(CommandSourceStack source, String locale) {
+        try {
+            if (store.reloadIfChanged()) {
+                bookChanged();
+            }
+            int missing = store.missingTranslations(locale);
+            source.sendSuccess(() -> Component.translatable("milequests.lang.missing", locale, missing), false);
+            return 1;
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
     }
 
     private int team(CommandContext<CommandSourceStack> context, String action) throws CommandSyntaxException {
