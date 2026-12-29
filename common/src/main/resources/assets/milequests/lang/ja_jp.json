@@ -12,6 +12,7 @@
   "milequests.tasks": "タスク",
   "milequests.rewards": "報酬",
   "milequests.requires": "前提: %s",
+  "milequests.zoom.reset": "ズームをリセット",
   "milequests.empty.book": "クエストはまだありません",
   "milequests.guide.button": "次へ",
   "milequests.guide.title": "次にやること",
