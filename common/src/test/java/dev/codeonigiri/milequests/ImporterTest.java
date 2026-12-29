@@ -355,6 +355,24 @@ class ImporterTest {
     }
 
     @Test
+    void importsFtbGroupWithoutSkippingChapterWithMatchingFilename() throws IOException {
+        Path source = temporary.resolve("ftbquests");
+        Path root = temporary.resolve("milequests");
+        write(source.resolve("chapter_groups.snbt"), "{chapter_groups:[{id:\"AB\", title:\"Group\"}]}");
+        write(source.resolve("chapters/group-ab.snbt"),
+                "{title:\"Chapter\", group:\"AB\", quests:[{id:\"quest\"}]}");
+
+        ImportResult result = FtbQuestsImporter.importFrom(source, root);
+        QuestBook book = load(root);
+        assertEquals(2, result.chapters());
+        assertEquals("Group", book.chapters().get("ftb-group-ab").title());
+        assertEquals("Chapter", book.chapters().get("ftb-group-ab-2").title());
+        assertEquals("ftb-group-ab", book.chapters().get("ftb-group-ab-2").parent());
+        assertEquals("ftb-group-ab-2", book.quests().get("ftb-quest").chapter());
+        assertFalse(result.warnings().stream().anyMatch(warning -> warning.contains("duplicate chapter ID")));
+    }
+
+    @Test
     void handlesEmptyAndInvalidSourcesWithoutWritingChapters() throws IOException {
         Path root = temporary.resolve("milequests");
         Path source = temporary.resolve("ftbquests");

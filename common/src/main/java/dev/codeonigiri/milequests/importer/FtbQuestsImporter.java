@@ -49,7 +49,8 @@ public final class FtbQuestsImporter {
                 continue;
             }
             String id = ref(rawId);
-            String chapterRef = "group-" + id;
+            // Chapter refs are lowercase; output directory IDs are normalized separately.
+            String chapterRef = "GROUP-" + id;
             Object title = localized("chapter_group", rawId, "title", group.get("title"));
             long index = Maps.num(group, "order_index", Maps.num(group, "order", groupOrder++));
             if (book.chapter(chapterRef, fields("title", text(title, "Group " + rawId), "order", index))) {
