@@ -42,12 +42,21 @@ public final class FtbQuestsImporter {
         loadLanguage(source);
         Map<String, Object> defaults = optional(source.resolve("data.snbt"));
         teamByType = map(defaults.get("default_reward_team_by_type"));
-        Map<String, Integer> groups = new HashMap<>();
+        Map<String, String> groups = new HashMap<>();
+        int groupOrder = 0;
         for (Map<String, Object> group : Maps.maps(optional(source.resolve("chapter_groups.snbt")), "chapter_groups")) {
-            groups.put(ref(group.get("id")), groups.size() + 1);
-        }
-        if (!groups.isEmpty()) {
-            book.warn("FTB Quests", "chapter groups were flattened into the chapter list");
+            String rawId = string(group.get("id"));
+            if (rawId.isBlank()) {
+                continue;
+            }
+            String id = ref(rawId);
+            // Chapter refs are lowercase; output directory IDs are normalized separately.
+            String chapterRef = "GROUP-" + id;
+            Object title = localized("chapter_group", rawId, "title", group.get("title"));
+            long index = Maps.num(group, "order_index", Maps.num(group, "order", groupOrder++));
+            if (book.chapter(chapterRef, fields("title", text(title, "Group " + rawId), "order", index))) {
+                groups.put(id, chapterRef);
+            }
         }
         for (Path file : snbtFiles(source.resolve("reward_tables"))) {
             Map<String, Object> table = readSnbt(file);
@@ -66,17 +75,16 @@ public final class FtbQuestsImporter {
         return book;
     }
 
-    private void chapter(Map<String, Object> source, String filename, int order, Map<String, Integer> groups,
+    private void chapter(Map<String, Object> source, String filename, int order, Map<String, String> groups,
             Map<String, Object> defaults) {
         String rawId = string(source.getOrDefault("id", filename));
         String id = ref(rawId);
         Object title = localized("chapter", rawId, "title", source.get("title"));
         long index = Maps.num(source, "order_index", Maps.num(source, "order", order));
         String context = "Chapter " + id;
-        Map<String, Object> data = fields("title", text(title, readable(filename, filename)),
-                "order", groups.getOrDefault(ref(source.get("group")), 0) * (1L << 32) + index);
+        Map<String, Object> data = fields("title", text(title, readable(filename, filename)), "order", index);
         icon(data, source, context);
-        if (!book.chapter(id, data)) {
+        if (!book.chapter(id, data, groups.get(ref(source.get("group"))))) {
             return;
         }
         book.ignored(context, source, "images", "quest_links", "progression_mode");

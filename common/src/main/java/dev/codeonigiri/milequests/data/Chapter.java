@@ -15,4 +15,8 @@ public record Chapter(String id, Map<String, Object> data, Map<String, Quest> qu
     public long order() {
         return Maps.num(data, "order", 0);
     }
+
+    public String parent() {
+        return Maps.str(data, "parent", "");
+    }
 }

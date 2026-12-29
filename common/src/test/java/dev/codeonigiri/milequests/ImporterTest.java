@@ -17,6 +17,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -392,6 +393,53 @@ class ImporterTest {
                 "unsupported reward type", "Unassigned quests")) {
             assertTrue(result.warnings().stream().anyMatch(value -> value.contains(warning)), warning);
         }
+    }
+
+    @Test
+    void importsFtbChapterGroupsAndResolvesRemappedParentIds() throws IOException {
+        Path source = temporary.resolve("ftbquests");
+        Path root = temporary.resolve("milequests");
+        write(root.resolve("chapters/ftb-group-ab/chapter.toml"), "title = \"Existing chapter\"\n");
+        write(source.resolve("chapter_groups.snbt"), """
+                {chapter_groups:[
+                    {id:"AB", title:"Fallback", order_index:8}
+                    {id:"CD", title:"Empty group", order_index:2}
+                ]}
+                """);
+        write(source.resolve("lang/en_us.snbt"), "{chapter_group.AB.title:\"Localized group\"}");
+        write(source.resolve("chapters/a.snbt"), "{id:\"a\", group:\"ab\", order_index:3, quests:[{id:\"q\"}]}");
+        write(source.resolve("chapters/b.snbt"), "{id:\"b\", group:\"AB\", order_index:1}");
+        write(source.resolve("chapters/c.snbt"), "{id:\"c\", group:\"unknown\", order_index:5}");
+        ImportResult result = FtbQuestsImporter.importFrom(source, root);
+        QuestBook book = load(root);
+        assertEquals(5, result.chapters());
+        assertFalse(result.warnings().stream().anyMatch(warning -> warning.contains("flattened")));
+        assertEquals("Existing chapter", book.chapters().get("ftb-group-ab").title());
+        assertEquals("Localized group", book.chapters().get("ftb-group-ab-2").title());
+        assertEquals("Empty group", book.chapters().get("ftb-group-cd").title());
+        assertEquals("ftb-group-ab-2", book.chapters().get("ftb-a").parent());
+        assertEquals("", book.chapters().get("ftb-c").parent());
+        assertEquals("ftb-a", book.quests().get("ftb-q").chapter());
+        assertEquals(List.of("ftb-group-ab", "ftb-group-cd", "ftb-c", "ftb-group-ab-2", "ftb-b", "ftb-a"),
+                book.chapterTree(Set.of()).stream().map(entry -> entry.chapter().id()).toList());
+    }
+
+    @Test
+    void importsFtbGroupWithoutSkippingChapterWithMatchingFilename() throws IOException {
+        Path source = temporary.resolve("ftbquests");
+        Path root = temporary.resolve("milequests");
+        write(source.resolve("chapter_groups.snbt"), "{chapter_groups:[{id:\"AB\", title:\"Group\"}]}");
+        write(source.resolve("chapters/group-ab.snbt"),
+                "{title:\"Chapter\", group:\"AB\", quests:[{id:\"quest\"}]}");
+
+        ImportResult result = FtbQuestsImporter.importFrom(source, root);
+        QuestBook book = load(root);
+        assertEquals(2, result.chapters());
+        assertEquals("Group", book.chapters().get("ftb-group-ab").title());
+        assertEquals("Chapter", book.chapters().get("ftb-group-ab-2").title());
+        assertEquals("ftb-group-ab", book.chapters().get("ftb-group-ab-2").parent());
+        assertEquals("ftb-group-ab-2", book.quests().get("ftb-quest").chapter());
+        assertFalse(result.warnings().stream().anyMatch(warning -> warning.contains("duplicate chapter ID")));
     }
 
     @Test

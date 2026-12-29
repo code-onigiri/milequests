@@ -31,6 +31,7 @@ final class FormView extends View {
     private final List<EntryType.Field> fields;
     private final Map<String, Object> data;
     private final Consumer<Map<String, Object>> save;
+    private final Map<String, Component> chapterParents;
     private final Map<String, EditBox> boxes = new HashMap<>();
     private final Map<String, String> decimalInputs = new HashMap<>();
     private final List<EditBox> shown = new ArrayList<>();
@@ -43,10 +44,16 @@ final class FormView extends View {
 
     FormView(View parent, Component heading, List<EntryType.Field> fields, Map<String, Object> data,
             Consumer<Map<String, Object>> save) {
+        this(parent, heading, fields, data, Map.of(), save);
+    }
+
+    FormView(View parent, Component heading, List<EntryType.Field> fields, Map<String, Object> data,
+            Map<String, Component> chapterParents, Consumer<Map<String, Object>> save) {
         this.parent = parent;
         this.heading = heading;
         this.fields = fields;
         this.data = data;
+        this.chapterParents = chapterParents;
         this.save = save;
     }
 
@@ -169,6 +176,17 @@ final class FormView extends View {
                         mouseX, mouseY, () -> data.put(key, !Maps.bool(data, key)));
                 return y + ROW;
             }
+            case CHAPTER_PARENT -> {
+                String id = Maps.str(data, key);
+                Component current = chapterParents.getOrDefault(id, Component.literal(id));
+                int top = y + 1;
+                boolean hovered = inside(mouseX, mouseY, inputX, top, inputWidth, 14);
+                frame(g, inputX, top, inputWidth, 14, hovered ? 0xFF50567A : PANEL, EDGE);
+                fitted(g, current, inputX + 5, top + 3, inputWidth - 18, TEXT);
+                text(g, Component.literal("v"), inputX + inputWidth - 10, top + 3, TEXT);
+                hit(inputX, top, inputWidth, 14, () -> chapterParentMenu(key, inputX, top + 14, 0));
+                return y + ROW;
+            }
             case ITEM -> {
                 Component held = Component.translatable("milequests.edit.held");
                 int boxWidth = inputWidth - buttonWidth(held) - 24;
@@ -211,6 +229,29 @@ final class FormView extends View {
             }
             default -> throw new IllegalStateException(field.kind().name());
         }
+    }
+
+    private void chapterParentMenu(String key, int x, int y, int requestedPage) {
+        Menu next = new Menu(x, y);
+        var choices = new ArrayList<>(chapterParents.entrySet());
+        int pageSize = Math.max(1, (height - 6) / 14 - 2);
+        int page = Math.min(requestedPage, (choices.size() - 1) / pageSize);
+        int from = page * pageSize;
+        int to = Math.min(from + pageSize, choices.size());
+        if (page > 0) {
+            next.add(Component.literal("<"), () -> chapterParentMenu(key, x, y, page - 1));
+        }
+        for (var choice : choices.subList(from, to)) {
+            String label = choice.getValue().getString();
+            if (font().width(label) > width - 14) {
+                label = font().plainSubstrByWidth(label, Math.max(0, width - 14 - font().width("…"))) + "…";
+            }
+            next.add(Component.literal(label), () -> data.put(key, choice.getKey()));
+        }
+        if (to < choices.size()) {
+            next.add(Component.literal(">"), () -> chapterParentMenu(key, x, y, page + 1));
+        }
+        menu = next;
     }
 
     private void box(GuiGraphics g, String name, int x, int y, int width, String value, Consumer<String> changed,

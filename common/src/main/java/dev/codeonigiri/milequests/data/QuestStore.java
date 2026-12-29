@@ -222,9 +222,22 @@ public final class QuestStore {
 
     public void saveChapter(String id, Map<String, Object> data) {
         requireValid(id);
+        Map<String, Object> copy = editable(data);
+        String parent = Maps.str(copy, "parent");
+        if (parent.isBlank()) {
+            copy.remove("parent");
+        } else {
+            requireValid(parent);
+            if (!book.chapters().containsKey(parent)) {
+                throw new IllegalArgumentException("No such chapter: " + parent);
+            }
+            if (book.createsChapterCycle(id, parent)) {
+                throw new IllegalArgumentException("Chapter parents must not form a loop");
+            }
+        }
         Path file = chapters.resolve(id).resolve(CHAPTER_FILE);
         requireReadable(file);
-        write(file, Toml.write(editable(data)));
+        write(file, Toml.write(copy));
         reload();
     }
 
@@ -297,7 +310,20 @@ public final class QuestStore {
         if (chapter == null) {
             return;
         }
+        List<Chapter> children = book.chapters().values().stream()
+                .filter(child -> !child.id().equals(id) && child.parent().equals(id))
+                .toList();
+        children.forEach(child -> requireReadable(chapters.resolve(child.id()).resolve(CHAPTER_FILE)));
         unlink(chapter.quests().keySet());
+        for (Chapter child : children) {
+            Map<String, Object> data = editable(child.data());
+            if (chapter.parent().isBlank()) {
+                data.remove("parent");
+            } else {
+                data.put("parent", chapter.parent());
+            }
+            write(chapters.resolve(child.id()).resolve(CHAPTER_FILE), Toml.write(data));
+        }
         chapter.quests().values().forEach(quest -> delete(file(quest)));
         Path dir = chapters.resolve(id);
         delete(dir.resolve(CHAPTER_FILE));
