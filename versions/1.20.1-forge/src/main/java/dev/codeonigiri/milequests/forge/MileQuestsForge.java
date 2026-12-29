@@ -1,11 +1,13 @@
 package dev.codeonigiri.milequests.forge;
 
+import dev.codeonigiri.milequests.GameObjects;
 import dev.codeonigiri.milequests.MileQuests;
 import dev.codeonigiri.milequests.server.ServerHooks;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.RegisterCommandsEvent;
+import net.minecraftforge.event.TagsUpdatedEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
@@ -24,6 +26,7 @@ public final class MileQuestsForge {
         ForgeNetwork.register();
 
         var events = MinecraftForge.EVENT_BUS;
+        events.addListener((TagsUpdatedEvent event) -> GameObjects.clearCaches());
         events.addListener((ServerStartedEvent event) -> ServerHooks.start(
                 event.getServer(), FMLPaths.CONFIGDIR.get(), ForgeNetwork::sendToPlayer));
         events.addListener((ServerStoppingEvent event) -> ServerHooks.stop());
@@ -36,6 +39,11 @@ public final class MileQuestsForge {
         events.addListener((PlayerEvent.PlayerLoggedInEvent event) -> {
             if (event.getEntity() instanceof ServerPlayer player) {
                 ServerHooks.join(player);
+            }
+        });
+        events.addListener((PlayerEvent.PlayerLoggedOutEvent event) -> {
+            if (event.getEntity() instanceof ServerPlayer player) {
+                ServerHooks.logout(player);
             }
         });
         events.addListener(EventPriority.LOWEST, (LivingDeathEvent event) ->

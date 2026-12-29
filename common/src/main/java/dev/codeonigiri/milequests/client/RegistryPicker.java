@@ -79,7 +79,7 @@ final class RegistryPicker extends View {
                 });
                 BuiltInRegistries.ITEM.getTagNames().forEach(tag -> {
                     String id = "#" + tag.location();
-                    choices.add(new Choice(id, id, GameObjects.stack(id)));
+                    choices.add(new Choice(id, id, GameObjects.icon(id)));
                 });
             }
             case ENTITY -> {

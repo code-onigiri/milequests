@@ -27,7 +27,7 @@ public final class QuestEngine {
     }
 
     public static boolean isUnlocked(Progress progress, Quest quest) {
-        return progress.completed.containsAll(quest.dependencies());
+        return progress.completed.containsAll(quest.dependenciesView());
     }
 
     /** Whether tasks of this quest can currently advance. */
@@ -57,7 +57,7 @@ public final class QuestEngine {
             changed = false;
             for (Quest quest : book.quests().values()) {
                 if (isActive(progress, quest)
-                        && quest.tasks().stream().allMatch(task -> value(progress, quest, task) >= required(task))) {
+                        && quest.tasksView().stream().allMatch(task -> value(progress, quest, task) >= required(task))) {
                     progress.completed.add(quest.id());
                     result.add(quest);
                     changed = true;
@@ -71,7 +71,7 @@ public final class QuestEngine {
         Set<String> claimed = new HashSet<>(personalClaims);
         if (!progress.teamClaimed.isEmpty()) {
             for (Quest quest : book.quests().values()) {
-                for (Map<String, Object> reward : quest.rewards()) {
+                for (Map<String, Object> reward : quest.rewardsView()) {
                     if (Maps.bool(reward, "team")) {
                         String key = key(quest, reward);
                         if (progress.teamClaimed.contains(key)) {

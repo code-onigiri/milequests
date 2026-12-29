@@ -2,10 +2,15 @@ package dev.codeonigiri.milequests.client;
 
 import net.minecraft.client.gui.GuiGraphics;
 
+import java.util.HashMap;
+import java.util.Map;
+
 final class NodeShape {
     private static final double[][] PENTAGON = polygon(5);
     private static final double[][] HEXAGON = polygon(6);
     private static final double[][] OCTAGON = polygon(8);
+    private static final Row EMPTY = new Row(0, 0);
+    private static final Map<Shape, Geometry> GEOMETRY = new HashMap<>();
 
     private NodeShape() {
     }
@@ -17,8 +22,12 @@ final class NodeShape {
     }
 
     static Row row(String shape, int size, int dy) {
+        return dy < 0 || dy >= size ? EMPTY : geometry(shape, size).rows()[dy];
+    }
+
+    static Row calculateRow(String shape, int size, int dy) {
         if (dy < 0 || dy >= size) {
-            return new Row(0, 0);
+            return EMPTY;
         }
         if ("diamond".equals(shape)) {
             int left = Math.abs(2 * dy + 1 - size) / 2;
@@ -43,6 +52,10 @@ final class NodeShape {
     static Row interior(String shape, int size, int dy, Row row) {
         Row above = row(shape, size, dy - 1);
         Row below = row(shape, size, dy + 1);
+        return interior(row, above, below);
+    }
+
+    private static Row interior(Row row, Row above, Row below) {
         return new Row(Math.max(row.left + 1, Math.max(above.left, below.left)),
                 Math.min(row.right - 1, Math.min(above.right, below.right)));
     }
@@ -57,9 +70,10 @@ final class NodeShape {
             fillInterior(g, shape, x, y, size, fill);
             return;
         }
+        Geometry geometry = geometry(shape, size);
         for (int dy = 0; dy < size; dy++) {
-            Row row = row(shape, size, dy);
-            Row inside = interior(shape, size, dy, row);
+            Row row = geometry.rows()[dy];
+            Row inside = geometry.interiors()[dy];
             if (inside.left < inside.right) {
                 fillRow(g, x, y + dy, row.left, inside.left, edge);
                 fillRow(g, x, y + dy, inside.left, inside.right, fill);
@@ -75,8 +89,9 @@ final class NodeShape {
             g.fill(x + 1, y + 1, x + size - 1, y + size - 1, color);
             return;
         }
+        Row[] interiors = geometry(shape, size).interiors();
         for (int dy = 1; dy < size - 1; dy++) {
-            Row inside = interior(shape, size, dy, row(shape, size, dy));
+            Row inside = interiors[dy];
             fillRow(g, x, y + dy, inside.left, inside.right, color);
         }
     }
@@ -85,6 +100,27 @@ final class NodeShape {
         if (left < right) {
             g.fill(x + left, y, x + right, y + 1, color);
         }
+    }
+
+    private static Geometry geometry(String shape, int size) {
+        return GEOMETRY.computeIfAbsent(new Shape(shape, size), key -> {
+            Row[] rows = new Row[size];
+            Row[] interiors = new Row[size];
+            for (int y = 0; y < size; y++) {
+                rows[y] = calculateRow(shape, size, y);
+            }
+            for (int y = 0; y < size; y++) {
+                interiors[y] = interior(rows[y], y == 0 ? EMPTY : rows[y - 1],
+                        y == size - 1 ? EMPTY : rows[y + 1]);
+            }
+            return new Geometry(rows, interiors);
+        });
+    }
+
+    private record Shape(String name, int size) {
+    }
+
+    private record Geometry(Row[] rows, Row[] interiors) {
     }
 
     private static double[][] polygon(int sides) {

@@ -4,7 +4,9 @@ import com.mojang.blaze3d.platform.InputConstants;
 import dev.codeonigiri.milequests.client.ClientState;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
+import net.minecraftforge.client.event.RegisterClientReloadListenersEvent;
 import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
@@ -21,8 +23,10 @@ final class ForgeClient {
     static void register() {
         ClientState.init(ForgeNetwork::sendToServer,
                 view -> Minecraft.getInstance().setScreen(new ViewScreen(view)));
-        FMLJavaModLoadingContext.get().getModEventBus()
-                .addListener((RegisterKeyMappingsEvent event) -> event.register(OPEN));
+        var modBus = FMLJavaModLoadingContext.get().getModEventBus();
+        modBus.addListener((RegisterKeyMappingsEvent event) -> event.register(OPEN));
+        modBus.addListener((RegisterClientReloadListenersEvent event) ->
+                event.registerReloadListener((ResourceManagerReloadListener) manager -> ClientState.resourcesReloaded()));
         MinecraftForge.EVENT_BUS.addListener((TickEvent.ClientTickEvent event) -> {
             while (event.phase == TickEvent.Phase.END && OPEN.consumeClick()) {
                 if (Minecraft.getInstance().screen == null && Minecraft.getInstance().player != null) {

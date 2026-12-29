@@ -52,15 +52,20 @@ public final class QuestStore {
 
     /** Reloads if any file was added, removed or changed. */
     public boolean reloadIfChanged() {
-        if (fingerprint().equals(fingerprint)) {
+        String current = fingerprint();
+        if (current.equals(fingerprint)) {
             return false;
         }
-        reload();
+        reload(current);
         return true;
     }
 
     public void reload() {
-        fingerprint = fingerprint();
+        reload(fingerprint());
+    }
+
+    private void reload(String current) {
+        fingerprint = current;
         List<String> failures = new ArrayList<>();
         List<Chapter> loaded = new ArrayList<>();
         java.util.Set<String> questIds = new java.util.HashSet<>();
@@ -337,7 +342,7 @@ public final class QuestStore {
     private void unlink(Set<String> removed) {
         List<Quest> dependents = book.quests().values().stream()
                 .filter(quest -> !removed.contains(quest.id())
-                        && quest.dependencies().stream().anyMatch(removed::contains))
+                        && quest.dependenciesView().stream().anyMatch(removed::contains))
                 .toList();
         dependents.forEach(quest -> requireReadable(file(quest)));
         for (Quest quest : dependents) {

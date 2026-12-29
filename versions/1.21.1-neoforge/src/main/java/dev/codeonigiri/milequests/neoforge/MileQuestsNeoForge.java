@@ -1,5 +1,6 @@
 package dev.codeonigiri.milequests.neoforge;
 
+import dev.codeonigiri.milequests.GameObjects;
 import dev.codeonigiri.milequests.MileQuests;
 import dev.codeonigiri.milequests.server.ServerHooks;
 import net.minecraft.server.level.ServerPlayer;
@@ -11,6 +12,7 @@ import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.TagsUpdatedEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
@@ -25,6 +27,7 @@ public final class MileQuestsNeoForge {
         modBus.addListener(NeoForgeNetwork::register);
 
         IEventBus events = NeoForge.EVENT_BUS;
+        events.addListener((TagsUpdatedEvent event) -> GameObjects.clearCaches());
         events.addListener((ServerStartedEvent event) -> ServerHooks.start(
                 event.getServer(), FMLPaths.CONFIGDIR.get(), NeoForgeNetwork::sendToPlayer));
         events.addListener((ServerStoppingEvent event) -> ServerHooks.stop());
@@ -33,6 +36,11 @@ public final class MileQuestsNeoForge {
         events.addListener((PlayerEvent.PlayerLoggedInEvent event) -> {
             if (event.getEntity() instanceof ServerPlayer player) {
                 ServerHooks.join(player);
+            }
+        });
+        events.addListener((PlayerEvent.PlayerLoggedOutEvent event) -> {
+            if (event.getEntity() instanceof ServerPlayer player) {
+                ServerHooks.logout(player);
             }
         });
         events.addListener(EventPriority.LOWEST, (LivingDeathEvent event) ->

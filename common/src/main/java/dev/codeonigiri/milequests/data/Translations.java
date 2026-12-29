@@ -30,8 +30,8 @@ public final class Translations {
                 keys.put(questKey(quest.id(), "title"), quest.title());
                 keys.put(questKey(quest.id(), "subtitle"), Maps.str(quest.data(), "subtitle"));
                 keys.put(questKey(quest.id(), "description"), String.join("\n", Maps.strings(quest.data(), "description")));
-                addEntries(keys, quest.id(), "task", quest.tasks());
-                addEntries(keys, quest.id(), "reward", quest.rewards());
+                addEntries(keys, quest.id(), "task", quest.tasksView());
+                addEntries(keys, quest.id(), "reward", quest.rewardsView());
             }
         }
         return keys;

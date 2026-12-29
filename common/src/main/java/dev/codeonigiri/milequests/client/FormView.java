@@ -263,7 +263,7 @@ final class FormView extends View {
         Component caption = value.isEmpty() ? Component.translatable("milequests.picker.choose") : Component.literal(value);
         int textX = x + 5;
         if (item) {
-            var stack = GameObjects.stack(value);
+            var stack = GameObjects.icon(value);
             if (!stack.isEmpty()) {
                 icon(g, stack, x + 2, y);
                 textX += 17;
