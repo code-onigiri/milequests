@@ -19,6 +19,7 @@ public final class ClientState {
     static List<String> errors = List.of();
     static String team = "";
     static boolean canEdit;
+    static int pickerRevision;
 
     private static Messages.Decoder decoder = new Messages.Decoder();
     private static Consumer<byte[]> sender;
@@ -34,12 +35,14 @@ public final class ClientState {
     }
 
     public static void resourcesReloaded() {
+        pickerRevision++;
         if (questView != null) {
             questView.invalidateLayout();
         }
     }
 
     public static void reset() {
+        pickerRevision++;
         book = new QuestBook();
         progress = new Progress();
         claimed = new HashSet<>();

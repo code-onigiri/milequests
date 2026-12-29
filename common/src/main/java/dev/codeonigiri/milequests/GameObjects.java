@@ -4,6 +4,9 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.stats.Stat;
+import net.minecraft.stats.StatType;
+import net.minecraft.stats.Stats;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.item.Item;
@@ -20,6 +23,7 @@ public final class GameObjects {
     private static final Map<String, ItemSpec> ITEM_SPECS = cache();
     private static final Map<String, ItemStack> ICONS = cache();
     private static final Map<String, EntitySpec> ENTITY_SPECS = cache();
+    private static final Map<String, Optional<Stat<?>>> STATS = cache();
     private static volatile int registryGeneration;
 
     private GameObjects() {
@@ -48,6 +52,7 @@ public final class GameObjects {
         ICONS.clear();
         ITEM_SPECS.clear();
         ENTITY_SPECS.clear();
+        STATS.clear();
         registryGeneration++;
     }
 
@@ -76,7 +81,13 @@ public final class GameObjects {
         return entitySpec(spec).type();
     }
 
-    private static synchronized ItemSpec itemSpec(String spec) {
+    public static ResourceLocation entityKey(String spec) {
+        EntityType<?> type = entity(spec);
+        ResourceLocation key = type == null ? null : BuiltInRegistries.ENTITY_TYPE.getKey(type);
+        return key == null ? id(spec) : key;
+    }
+
+    public static synchronized ItemSpec itemSpec(String spec) {
         return ITEM_SPECS.computeIfAbsent(spec, key -> {
             boolean tagged = key.startsWith("#");
             ResourceLocation id = id(tagged ? key.substring(1) : key);
@@ -96,6 +107,27 @@ public final class GameObjects {
         });
     }
 
+    public static synchronized Stat<?> stat(String spec) {
+        return STATS.computeIfAbsent(spec, key -> Optional.ofNullable(resolveStat(key))).orElse(null);
+    }
+
+    /** A custom stat such as {@code minecraft:jump}, or {@code <stat type>/<id>} for the others. */
+    private static Stat<?> resolveStat(String spec) {
+        int slash = spec.indexOf('/');
+        if (slash > 0) {
+            ResourceLocation typeId = id(spec.substring(0, slash));
+            StatType<?> type = typeId == null ? null : BuiltInRegistries.STAT_TYPE.get(typeId);
+            if (type != null) {
+                return resolveStat(type, id(spec.substring(slash + 1)));
+            }
+        }
+        return resolveStat(Stats.CUSTOM, id(spec));
+    }
+
+    private static <T> Stat<T> resolveStat(StatType<T> type, ResourceLocation id) {
+        return id == null || !type.getRegistry().containsKey(id) ? null : type.get(type.getRegistry().get(id));
+    }
+
     private static <V> Map<String, V> cache() {
         return new LinkedHashMap<>(16, 0.75f, true) {
             @Override
@@ -105,7 +137,10 @@ public final class GameObjects {
         };
     }
 
-    private record ItemSpec(Item item, TagKey<Item> tag) {
+    public record ItemSpec(Item item, TagKey<Item> tag) {
+        public boolean matchesTag(Item item) {
+            return item.builtInRegistryHolder().is(tag);
+        }
     }
 
     private record EntitySpec(EntityType<?> type, TagKey<EntityType<?>> tag) {

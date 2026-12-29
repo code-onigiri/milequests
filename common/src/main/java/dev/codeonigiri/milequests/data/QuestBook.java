@@ -2,11 +2,13 @@ package dev.codeonigiri.milequests.data;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -22,8 +24,12 @@ public final class QuestBook {
     private final Map<String, Chapter> chapters = new LinkedHashMap<>();
     private final Map<String, Quest> quests = new LinkedHashMap<>();
     private final Map<String, Map<String, String>> translations = new LinkedHashMap<>();
+    private final Map<String, Integer> dependentCounts = new HashMap<>();
+    private final Set<String> teamRewardKeys;
+    private final Object revision = new Object();
 
     public QuestBook() {
+        this(List.of());
     }
 
     public QuestBook(List<Chapter> source) {
@@ -38,6 +44,22 @@ public final class QuestBook {
                     chapters.put(chapter.id(), chapter);
                     quests.putAll(chapter.quests());
                 });
+        Set<String> teamRewards = new LinkedHashSet<>();
+        Set<String> seen = new HashSet<>();
+        for (Quest quest : quests.values()) {
+            for (String dependency : quest.dependenciesView()) {
+                if (seen.add(dependency)) {
+                    dependentCounts.merge(dependency, 1, Integer::sum);
+                }
+            }
+            seen.clear();
+            for (Map<String, Object> reward : quest.rewardsView()) {
+                if (Maps.bool(reward, "team")) {
+                    teamRewards.add(quest.id() + "/" + Maps.str(reward, "id"));
+                }
+            }
+        }
+        teamRewardKeys = Collections.unmodifiableSet(teamRewards);
     }
 
     public Map<String, Chapter> chapters() {
@@ -113,6 +135,18 @@ public final class QuestBook {
 
     public Map<String, Quest> quests() {
         return quests;
+    }
+
+    public Object revision() {
+        return revision;
+    }
+
+    public int dependentCount(String quest) {
+        return dependentCounts.getOrDefault(quest, 0);
+    }
+
+    public Set<String> teamRewardKeys() {
+        return teamRewardKeys;
     }
 
     public Map<String, String> translations(String locale) {

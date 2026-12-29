@@ -36,17 +36,30 @@ public final class QuestEngine {
     }
 
     public static long value(Progress progress, Quest quest, Map<String, Object> task) {
-        return Math.min(required(task), progress.tasks.getOrDefault(key(quest, task), 0L));
+        return value(progress, key(quest, task), required(task));
+    }
+
+    public static long value(Progress progress, String key, long required) {
+        return Math.min(required, progress.tasks.getOrDefault(key, 0L));
     }
 
     /** Raises a task to {@code value}; progress never goes backwards. */
     public static boolean raise(Progress progress, Quest quest, Map<String, Object> task, long value) {
-        long next = Math.min(required(task), value);
-        if (next <= value(progress, quest, task)) {
+        return raise(progress, key(quest, task), required(task), value);
+    }
+
+    public static boolean raise(Progress progress, String key, long required, long value) {
+        long next = Math.min(required, value);
+        if (next <= value(progress, key, required)) {
             return false;
         }
-        progress.tasks.put(key(quest, task), next);
+        progress.tasks.put(key, next);
+        progress.evaluatedBook = null;
         return true;
+    }
+
+    public static List<Quest> completeIfNeeded(QuestBook book, Progress progress) {
+        return progress.evaluatedBook == book.revision() ? List.of() : complete(book, progress);
     }
 
     /** Marks every quest whose tasks are done as completed and returns the newly completed ones. */
@@ -64,20 +77,16 @@ public final class QuestEngine {
                 }
             }
         }
+        progress.evaluatedBook = book.revision();
         return result;
     }
 
     public static Set<String> claimedRewards(QuestBook book, Progress progress, Set<String> personalClaims) {
         Set<String> claimed = new HashSet<>(personalClaims);
         if (!progress.teamClaimed.isEmpty()) {
-            for (Quest quest : book.quests().values()) {
-                for (Map<String, Object> reward : quest.rewardsView()) {
-                    if (Maps.bool(reward, "team")) {
-                        String key = key(quest, reward);
-                        if (progress.teamClaimed.contains(key)) {
-                            claimed.add(key);
-                        }
-                    }
+            for (String key : book.teamRewardKeys()) {
+                if (progress.teamClaimed.contains(key)) {
+                    claimed.add(key);
                 }
             }
         }

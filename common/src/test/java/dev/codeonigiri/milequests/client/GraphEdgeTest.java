@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GraphEdgeTest {
@@ -48,6 +49,32 @@ class GraphEdgeTest {
         int thick = viewport.screenStroke(2);
         assertEquals(List.of(new Rectangle(0, 0, 10, 1)), rectangles(-7, -2, 17, -2, thick));
         assertTrue(rectangles(-7, -3, 17, -3, thick).isEmpty());
+    }
+
+    @Test
+    void coarseCullingKeepsCrossingsAndStrokeOverlapBeforeScreenTransforms() {
+        for (double zoom : new double[]{-100, 0, 100}) {
+            TreeViewport viewport = new TreeViewport();
+            viewport.zoom(zoom, 0, 0);
+            viewport.pan(0.25, 0.75);
+            int stroke = viewport.screenStroke(2);
+            double padding = GraphEdge.cullPadding(stroke, viewport.scale());
+            double left = viewport.worldX(0) - padding;
+            double top = viewport.worldY(0) - padding;
+            double right = viewport.worldX(10) + padding;
+            double bottom = viewport.worldY(10) + padding;
+            assertTrue(GraphEdge.Bounds.between(-100, 1, 100, 1).intersects(left, top, right, bottom));
+            assertFalse(GraphEdge.Bounds.between(100, -100, 100, 100).intersects(left, top, right, bottom));
+            assertFalse(GraphEdge.Bounds.between(-100, -100, 100, -100).intersects(left, top, right, bottom));
+            for (int y = -12; y < 53; y++) {
+                double screenY = viewport.screenY(y);
+                var drawn = rectangles(viewport.screenX(-100), screenY, viewport.screenX(100), screenY, stroke);
+                if (!drawn.isEmpty()) {
+                    assertTrue(GraphEdge.Bounds.between(-100, y, 100, y).intersects(left, top, right, bottom),
+                            "visible stroke culled at zoom " + zoom + ", y " + y);
+                }
+            }
+        }
     }
 
     @Test

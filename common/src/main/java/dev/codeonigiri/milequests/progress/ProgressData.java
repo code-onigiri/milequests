@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /** Everything saved per world. Players and teams are identified by strings so it maps to JSON. */
 public final class ProgressData {
@@ -21,19 +22,67 @@ public final class ProgressData {
     public Map<String, Progress> solo = new HashMap<>();
     /** Player id to the reward keys that player has claimed, kept when changing teams. */
     public Map<String, Set<String>> claimed = new HashMap<>();
+    private transient Map<UUID, Team> teamsByPlayer;
+    private transient Map<String, Team> teamsByOtherId;
 
     public Team teamOf(String player) {
+        UUID uuid = canonicalUuid(player);
+        return uuid == null ? otherTeams().get(player) : teamOf(uuid);
+    }
+
+    public Team teamOf(UUID player) {
+        if (teamsByPlayer == null) {
+            rebuildTeamIndex();
+        }
+        return teamsByPlayer.get(player);
+    }
+
+    public void rebuildTeamIndex() {
+        teamsByPlayer = new HashMap<>();
+        teamsByOtherId = new HashMap<>();
         for (Team team : teams.values()) {
-            if (team.members.containsKey(player)) {
-                return team;
+            for (String player : team.members.keySet()) {
+                indexMember(player, team);
             }
         }
-        return null;
+    }
+
+    private Map<String, Team> otherTeams() {
+        if (teamsByOtherId == null) {
+            rebuildTeamIndex();
+        }
+        return teamsByOtherId;
+    }
+
+    private void indexMember(String player, Team team) {
+        UUID uuid = canonicalUuid(player);
+        if (uuid == null) {
+            teamsByOtherId.putIfAbsent(player, team);
+        } else {
+            teamsByPlayer.putIfAbsent(uuid, team);
+        }
+    }
+
+    private static UUID canonicalUuid(String player) {
+        if (player == null || player.length() != 36) {
+            return null;
+        }
+        try {
+            UUID uuid = UUID.fromString(player);
+            return uuid.toString().equals(player) ? uuid : null;
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     public Progress progressOf(String player) {
         Team team = teamOf(player);
         return team != null ? team.progress : solo.computeIfAbsent(player, key -> new Progress());
+    }
+
+    public Progress progressOf(UUID player) {
+        Team team = teamOf(player);
+        return team != null ? team.progress : solo.computeIfAbsent(player.toString(), key -> new Progress());
     }
 
     public Set<String> claimedBy(String player) {
@@ -52,6 +101,7 @@ public final class ProgressData {
         team.progress.merge(progressOf(player));
         team.members.put(player, playerName);
         teams.put(name, team);
+        indexMember(player, team);
         return team;
     }
 
@@ -75,6 +125,7 @@ public final class ProgressData {
         team.progress.merge(progressOf(player));
         team.invited.remove(player);
         team.members.put(player, playerName);
+        indexMember(player, team);
         return team;
     }
 
@@ -91,6 +142,7 @@ public final class ProgressData {
         if (team.members.isEmpty()) {
             teams.remove(team.name);
         }
+        rebuildTeamIndex();
         return team;
     }
 }
