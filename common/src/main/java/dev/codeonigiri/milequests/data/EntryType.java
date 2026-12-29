@@ -11,7 +11,7 @@ import java.util.Map;
  */
 public record EntryType(String name, List<Field> fields) {
     public enum Kind {
-        TEXT, NUMBER, FLAG, ITEM,
+        TEXT, NUMBER, FLAG, ITEM, ENTITY, DIMENSION, STAT,
         /** Fills in a dimension and coordinates from where the player stands. */
         POSITION,
         /** A list of rewards to draw from. */
@@ -26,11 +26,12 @@ public record EntryType(String name, List<Field> fields) {
     public static final Map<String, EntryType> TASKS = types(
             type("checkbox", text("title", "")),
             type("item", item("item", "minecraft:oak_log"), number("count", 1), flag("consume", false)),
-            type("kill", text("entity", "minecraft:zombie"), number("count", 1)),
-            type("dimension", text("dimension", "minecraft:the_nether")),
-            type("location", text("dimension", "minecraft:overworld"), number("x", 0), number("y", 64), number("z", 0),
+            type("kill", new Field("entity", Kind.ENTITY, "minecraft:zombie"), number("count", 1)),
+            type("dimension", new Field("dimension", Kind.DIMENSION, "minecraft:the_nether")),
+            type("location", new Field("dimension", Kind.DIMENSION, "minecraft:overworld"),
+                    number("x", 0), number("y", 64), number("z", 0),
                     number("radius", 8), new Field("position", Kind.POSITION, null)),
-            type("stat", text("stat", "minecraft:jump"), number("count", 10)));
+            type("stat", new Field("stat", Kind.STAT, "minecraft:jump"), number("count", 10)));
 
     public static final Map<String, EntryType> REWARDS = types(
             type("item", item("item", "minecraft:bread"), number("count", 1), flag("team", false)),

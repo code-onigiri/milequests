@@ -16,6 +16,13 @@ Click the zoom percentage to reset to 100%.
 
 Operators, and the owner of a singleplayer world, get an **Edit** button: left-click a quest
 to edit it, drag to move it, and right-click to create, link or delete quests.
+To link two quests, right-click the quest that should be locked, choose
+**Add/remove prerequisite**, then left-click the quest that must be completed first.
+Repeat to remove the link.
+
+In the quest and chapter editors, click an item, entity, dimension or statistic field
+to search by name or ID. Click a result to select it, or use **Use typed ID** for a
+value not listed. **Held** still selects the item in your main hand.
 
 - Tasks: item collect or submit, mob kill, dimension, location, statistic, checkbox
 - Rewards: item, XP, command, random, choice. Each player claims their own unless the
