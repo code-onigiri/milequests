@@ -171,6 +171,43 @@ class ImporterTest {
     }
 
     @Test
+    void importsFtbQuestAppearanceAndResolvesDefaults() throws IOException {
+        Path source = temporary.resolve("ftbquests");
+        Path root = temporary.resolve("milequests");
+        write(source.resolve("data.snbt"), "{default_quest_shape: hexagon}");
+        write(source.resolve("chapters/start.snbt"), """
+                {
+                    default_quest_shape: circle
+                    quests: [
+                        { id: "A0", shape: rsquare, size: 1.5f }
+                        { id: "A1", shape: default, size: 9 }
+                        { id: "A2", size: .2d }
+                        { id: "A3", shape: unsupported, size: "invalid" }
+                        { id: "A4", shape: square, size: 1 }
+                    ]
+                }
+                """);
+        write(source.resolve("chapters/next.snbt"),
+                "{default_quest_shape: default, quests: [{id: \"A5\"}]}");
+
+        ImportResult result = FtbQuestsImporter.importFrom(source, root);
+        var quests = load(root).quests();
+        assertEquals("rsquare", quests.get("ftb-a0").shape());
+        assertEquals(1.5, quests.get("ftb-a0").size());
+        assertEquals("circle", quests.get("ftb-a1").shape());
+        assertEquals(3.0, quests.get("ftb-a1").size());
+        assertEquals("circle", quests.get("ftb-a2").shape());
+        assertEquals(0.5, quests.get("ftb-a2").size());
+        assertEquals("square", quests.get("ftb-a3").shape());
+        assertEquals(1.0, quests.get("ftb-a3").size());
+        assertFalse(quests.get("ftb-a4").data().containsKey("shape"));
+        assertFalse(quests.get("ftb-a4").data().containsKey("size"));
+        assertEquals("hexagon", quests.get("ftb-a5").shape());
+        assertFalse(quests.get("ftb-a5").data().containsKey("size"));
+        assertTrue(result.warnings().stream().anyMatch(warning -> warning.contains("unsupported quest shape unsupported")));
+    }
+
+    @Test
     void honorsFtbChapterAndRewardTypeDefaultsAndConvertsKillTagsAndPlayerPlaceholders() throws IOException {
         Path root = temporary.resolve("milequests");
         Path source = temporary.resolve("ftbquests");

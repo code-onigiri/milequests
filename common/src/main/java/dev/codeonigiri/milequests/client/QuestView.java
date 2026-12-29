@@ -96,12 +96,16 @@ final class QuestView extends View {
         centred = false;
     }
 
-    private int nodeX(Quest quest) {
-        return (int) panX + quest.x() * GRID - NODE / 2;
+    private static int nodeSize(Quest quest) {
+        return Math.max(12, (int) Math.round(NODE * quest.size()));
     }
 
-    private int nodeY(Quest quest) {
-        return (int) panY + quest.y() * GRID - NODE / 2;
+    private int nodeCenterX(Quest quest) {
+        return (int) panX + quest.x() * GRID;
+    }
+
+    private int nodeCenterY(Quest quest) {
+        return (int) panY + quest.y() * GRID;
     }
 
     private Quest nodeAt(double x, double y) {
@@ -109,12 +113,15 @@ final class QuestView extends View {
         if (chapter == null || x < SIDEBAR || y < TOP) {
             return null;
         }
+        Quest hit = null;
         for (Quest quest : chapter.quests().values()) {
-            if (inside(x, y, nodeX(quest), nodeY(quest), NODE, NODE)) {
-                return quest;
+            int size = nodeSize(quest);
+            if (NodeShape.contains(quest.shape(), nodeCenterX(quest) - size / 2,
+                    nodeCenterY(quest) - size / 2, size, x, y)) {
+                hit = quest;
             }
         }
-        return null;
+        return hit;
     }
 
     private Quest tree(GuiGraphics g, Chapter chapter, int mouseX, int mouseY) {
@@ -137,36 +144,46 @@ final class QuestView extends View {
             for (String dependency : quest.dependencies()) {
                 Quest from = chapter.quests().get(dependency);
                 if (from != null) {
-                    line(g, nodeX(from) + NODE / 2, nodeY(from) + NODE / 2,
-                            nodeX(quest) + NODE / 2, nodeY(quest) + NODE / 2,
+                    line(g, nodeCenterX(from), nodeCenterY(from),
+                            nodeCenterX(quest), nodeCenterY(quest),
                             ClientState.progress.completed.contains(dependency) ? 0xFF4E9E4E : 0xFF5A5A62);
                 }
             }
         }
-        Quest hovered = null;
+        Quest hovered = nodeAt(mouseX, mouseY);
         for (Quest quest : chapter.quests().values()) {
-            int x = nodeX(quest);
-            int y = nodeY(quest);
+            int size = nodeSize(quest);
+            int centerX = nodeCenterX(quest);
+            int centerY = nodeCenterY(quest);
+            int x = centerX - size / 2;
+            int y = centerY - size / 2;
+            String shape = quest.shape();
             boolean done = ClientState.progress.completed.contains(quest.id());
             boolean unlocked = QuestEngine.isUnlocked(ClientState.progress, quest);
-            boolean over = mouseX >= SIDEBAR && mouseY >= TOP && inside(mouseX, mouseY, x, y, NODE, NODE);
+            boolean over = quest == hovered;
             boolean claimable = claimable(quest);
             int edge = quest.id().equals(linking) ? 0xFF6BB8FF
                     : claimable ? GOLD : done ? GOOD : unlocked ? 0xFFD8D8D8 : EDGE;
-            frame(g, x, y, NODE, NODE, over ? 0xFF4A4A56 : done ? 0xFF23382A : 0xFF2C2C32, edge);
-            icon(g, Describe.icon(quest), x + 4, y + 4);
+            NodeShape.draw(g, shape, x, y, size, over ? 0xFF4A4A56 : done ? 0xFF23382A : 0xFF2C2C32, edge);
+            if (size == NODE) {
+                icon(g, Describe.icon(quest), centerX - 8, centerY - 8);
+            } else {
+                float scale = (float) size / NODE;
+                g.pose().pushPose();
+                g.pose().translate(centerX, centerY, 0);
+                g.pose().scale(scale, scale, 1);
+                icon(g, Describe.icon(quest), -8, -8);
+                g.pose().popPose();
+            }
             g.pose().pushPose();
             g.pose().translate(0, 0, 200);
             if (!unlocked && !done) {
-                g.fill(x + 1, y + 1, x + NODE - 1, y + NODE - 1, 0xA0101014);
+                NodeShape.fillInterior(g, shape, x, y, size, 0xA0101014);
             }
             if (claimable) {
-                text(g, Component.literal("!"), x + NODE - 4, y - 2, GOLD);
+                text(g, Component.literal("!"), x + size - 4, y - 2, GOLD);
             }
             g.pose().popPose();
-            if (over) {
-                hovered = quest;
-            }
         }
         if (chapter.quests().isEmpty()) {
             text(g, Component.translatable(editing ? "milequests.empty.edit" : "milequests.empty.chapter"),
@@ -810,6 +827,8 @@ final class QuestView extends View {
                 new EntryType.Field("title", EntryType.Kind.TEXT, ""),
                 new EntryType.Field("subtitle", EntryType.Kind.TEXT, ""),
                 new EntryType.Field("icon", EntryType.Kind.ITEM, ""),
+                new EntryType.Field("shape", EntryType.Kind.SHAPE, Quest.DEFAULT_SHAPE),
+                new EntryType.Field("size", EntryType.Kind.DECIMAL, Quest.DEFAULT_SIZE),
                 new EntryType.Field("description", EntryType.Kind.LINES, null),
                 new EntryType.Field("tasks", EntryType.Kind.TASKS, null),
                 new EntryType.Field("rewards", EntryType.Kind.QUEST_REWARDS, null));

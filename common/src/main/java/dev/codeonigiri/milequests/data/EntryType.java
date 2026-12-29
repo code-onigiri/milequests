@@ -17,7 +17,7 @@ public record EntryType(String name, List<Field> fields) {
         /** A list of rewards to draw from. */
         REWARDS,
         /** Editor-only kinds, for the fields of a quest itself. */
-        LINES, TASKS, QUEST_REWARDS
+        LINES, TASKS, QUEST_REWARDS, SHAPE, DECIMAL
     }
 
     public record Field(String key, Kind kind, Object initial) {
