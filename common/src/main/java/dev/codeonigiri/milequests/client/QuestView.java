@@ -62,8 +62,13 @@ final class QuestView extends View {
     private GuideSnapshot guideSnapshot;
     private final InventorySnapshot guideInventory = new InventorySnapshot();
 
-    private QuestDrag pressed;
-    private boolean panning;
+    private final TreeGesture gesture = new TreeGesture();
+
+    @Override
+    public void resize(int width, int height) {
+        super.resize(width, height);
+        gesture.cancel();
+    }
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
@@ -82,7 +87,7 @@ final class QuestView extends View {
         if (!modal && chapter != null) {
             zoomControls(g, mouseX, mouseY);
         }
-        if (hovered != null && !modal && pressed == null) {
+        if (hovered != null && !modal && gesture.pressed == null) {
             tooltip(g, hovered, mouseX, mouseY);
         }
         if (openQuest != null) {
@@ -391,8 +396,7 @@ final class QuestView extends View {
         button(g, next, right, 3, mouseX, mouseY, () -> {
             guideOpen = true;
             guideScroll = 0;
-            pressed = null;
-            panning = false;
+            gesture.cancel();
             clearHits();
         });
         Component heading = linking != null
@@ -793,6 +797,21 @@ final class QuestView extends View {
 
     // Input
 
+    static final class TreeGesture {
+        QuestDrag pressed;
+        boolean panning;
+
+        void start(QuestDrag press) {
+            pressed = press;
+            panning = press == null;
+        }
+
+        void cancel() {
+            pressed = null;
+            panning = false;
+        }
+    }
+
     record QuestDrag(String id, double pressX, double pressY) {
         boolean isClick(double x, double y) {
             return Math.abs(x - pressX) < 4 && Math.abs(y - pressY) < 4;
@@ -835,8 +854,7 @@ final class QuestView extends View {
             return true;
         }
         if (canvas && (button == 0 || button == 2)) {
-            pressed = button == 0 && node != null ? new QuestDrag(node.id(), x, y) : null;
-            panning = pressed == null;
+            gesture.start(button == 0 && node != null ? new QuestDrag(node.id(), x, y) : null);
             return true;
         }
         return false;
@@ -844,18 +862,17 @@ final class QuestView extends View {
 
     @Override
     public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
-        if (panning) {
+        if (gesture.panning) {
             viewport.pan(dx, dy);
             return true;
         }
-        return pressed != null;
+        return gesture.pressed != null;
     }
 
     @Override
     public boolean mouseReleased(double x, double y, int button) {
-        panning = false;
-        QuestDrag drag = pressed;
-        pressed = null;
+        QuestDrag drag = gesture.pressed;
+        gesture.cancel();
         Quest quest = drag == null ? null : ClientState.book.quests().get(drag.id());
         if (quest == null) {
             return false;
@@ -887,7 +904,7 @@ final class QuestView extends View {
         } else if (x < SIDEBAR) {
             sidebarScroll -= (int) (amount * CHAPTER_ROW);
         } else if (inCanvas(x, y) && chapter() != null) {
-            if (centred && pressed == null) {
+            if (centred && gesture.pressed == null) {
                 viewport.zoom(amount, x, y);
             }
         } else {

@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class QuestDragTest {
@@ -25,5 +26,25 @@ class QuestDragTest {
         assertTrue(drag.isClick(203, 147));
         assertFalse(drag.isClick(204, 150));
         assertFalse(drag.isClick(200, 146));
+    }
+
+    @Test
+    void cancellingGesturesClearsBothQuestAndPanState() {
+        QuestView.TreeGesture gesture = new QuestView.TreeGesture();
+        QuestView.QuestDrag drag = new QuestView.QuestDrag("quest", 192, 96);
+        gesture.start(drag);
+        assertEquals(drag, gesture.pressed);
+        assertFalse(gesture.panning);
+
+        gesture.cancel();
+        assertNull(gesture.pressed);
+        assertFalse(gesture.panning);
+
+        gesture.start(null);
+        assertTrue(gesture.panning);
+
+        gesture.cancel();
+        assertNull(gesture.pressed);
+        assertFalse(gesture.panning);
     }
 }
