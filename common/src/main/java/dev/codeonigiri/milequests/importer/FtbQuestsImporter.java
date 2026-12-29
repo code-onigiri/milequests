@@ -86,14 +86,16 @@ public final class FtbQuestsImporter {
         boolean matchNbt = flag(source, "default_match_nbt", flag(defaults, "default_match_nbt", false));
         String defaultShape = shapeOr(Maps.str(source, "default_quest_shape"),
                 shapeOr(Maps.str(defaults, "default_quest_shape"), Quest.DEFAULT_SHAPE));
+        double defaultSize = sizeOr(source, "default_quest_size",
+                sizeOr(defaults, "default_quest_size", Quest.DEFAULT_SIZE));
         int next = 0;
         for (Map<String, Object> quest : Maps.maps(source, "quests")) {
-            quest(quest, id, ++next, consume, team, matchNbt, defaultShape);
+            quest(quest, id, ++next, consume, team, matchNbt, defaultShape, defaultSize);
         }
     }
 
     private void quest(Map<String, Object> source, String chapter, int index,
-            boolean consume, boolean team, boolean matchNbt, String defaultShape) {
+            boolean consume, boolean team, boolean matchNbt, String defaultShape, double defaultSize) {
         String rawId = string(source.get("id"));
         if (rawId.isBlank()) {
             rawId = chapter + "-quest-" + index;
@@ -112,7 +114,7 @@ public final class FtbQuestsImporter {
         } else if (!Quest.DEFAULT_SHAPE.equals(shape)) {
             data.put("shape", shape);
         }
-        double size = Quest.clampSize(Maps.decimal(source, "size", Quest.DEFAULT_SIZE));
+        double size = Quest.clampSize(sizeOr(source, "size", defaultSize));
         if (size != Quest.DEFAULT_SIZE) {
             data.put("size", size);
         }
@@ -151,6 +153,11 @@ public final class FtbQuestsImporter {
 
     private static String shapeOr(String shape, String fallback) {
         return shape.isBlank() || "default".equals(shape) ? fallback : shape;
+    }
+
+    private static double sizeOr(Map<String, Object> source, String key, double fallback) {
+        double size = Maps.decimal(source, key, fallback);
+        return Double.isFinite(size) && size > 0 ? size : fallback;
     }
 
     private Map<String, Object> task(Map<String, Object> source, String quest, boolean consume, boolean matchNbt) {
