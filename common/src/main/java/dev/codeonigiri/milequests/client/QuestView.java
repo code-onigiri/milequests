@@ -22,6 +22,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -62,6 +63,8 @@ final class QuestView extends View {
     private List<ChapterEntry> sidebarChapters;
     private final ChapterLayout.Cache treeLayout = new ChapterLayout.Cache();
     private final List<ChapterLayout.Node> visibleNodes = new ArrayList<>();
+    private final BitSet lockedNodes = new BitSet();
+    private final BitSet claimableNodes = new BitSet();
     private TooltipSnapshot tooltipSnapshot;
     private DetailLayout detailLayout;
     private GuideSnapshot guideSnapshot;
@@ -165,41 +168,52 @@ final class QuestView extends View {
         g.pose().translate(viewport.offsetX(), viewport.offsetY(), 0);
         float zoom = (float) viewport.scale();
         g.pose().scale(zoom, zoom, 1);
+        lockedNodes.clear();
+        claimableNodes.clear();
+        g.drawManaged(() -> {
+            for (int i = 0; i < visibleNodes.size(); i++) {
+                ChapterLayout.Node node = visibleNodes.get(i);
+                Quest quest = node.quest();
+                boolean done = ClientState.progress.completed.contains(quest.id());
+                boolean unlocked = done || QuestEngine.isUnlocked(ClientState.progress, quest);
+                boolean claimable = claimable(quest, done);
+                lockedNodes.set(i, !unlocked);
+                claimableNodes.set(i, claimable);
+                int edge = quest.id().equals(linking) ? 0xFF6BB8FF
+                        : claimable ? GOLD : done ? GOOD : unlocked ? 0xFFD8D8D8 : EDGE;
+                int fill = quest == hovered ? 0xFF4A4A56 : done ? 0xFF23382A : 0xFF2C2C32;
+                NodeShape.draw(g, node.shape(), node.x(), node.y(), node.size(), fill, edge);
+            }
+        });
         for (ChapterLayout.Node node : visibleNodes) {
-            Quest quest = node.quest();
             int size = node.size();
             int centerX = node.centerX();
             int centerY = node.centerY();
-            int x = node.x();
-            int y = node.y();
-            String shape = node.shape();
-            boolean done = ClientState.progress.completed.contains(quest.id());
-            boolean unlocked = done || QuestEngine.isUnlocked(ClientState.progress, quest);
-            boolean over = quest == hovered;
-            boolean claimable = claimable(quest, done);
-            int edge = quest.id().equals(linking) ? 0xFF6BB8FF
-                    : claimable ? GOLD : done ? GOOD : unlocked ? 0xFFD8D8D8 : EDGE;
-            NodeShape.draw(g, shape, x, y, size, over ? 0xFF4A4A56 : done ? 0xFF23382A : 0xFF2C2C32, edge);
             if (size == NODE) {
-                icon(g, Describe.icon(quest), centerX - 8, centerY - 8);
+                icon(g, Describe.icon(node.quest()), centerX - 8, centerY - 8);
             } else {
                 float scale = (float) size / NODE;
                 g.pose().pushPose();
                 g.pose().translate(centerX, centerY, 0);
                 g.pose().scale(scale, scale, 1);
-                icon(g, Describe.icon(quest), -8, -8);
+                icon(g, Describe.icon(node.quest()), -8, -8);
                 g.pose().popPose();
             }
-            g.pose().pushPose();
-            g.pose().translate(0, 0, 200);
-            if (!unlocked && !done) {
-                NodeShape.fillInterior(g, shape, x, y, size, 0xA0101014);
-            }
-            if (claimable) {
-                text(g, CLAIMABLE, x + size - 4, y - 2, GOLD);
-            }
-            g.pose().popPose();
         }
+        g.pose().pushPose();
+        g.pose().translate(0, 0, 200);
+        g.drawManaged(() -> {
+            for (int i = 0; i < visibleNodes.size(); i++) {
+                ChapterLayout.Node node = visibleNodes.get(i);
+                if (lockedNodes.get(i)) {
+                    NodeShape.fillInterior(g, node.shape(), node.x(), node.y(), node.size(), 0xA0101014);
+                }
+                if (claimableNodes.get(i)) {
+                    text(g, CLAIMABLE, node.x() + node.size() - 4, node.y() - 2, GOLD);
+                }
+            }
+        });
+        g.pose().popPose();
         g.pose().popPose();
         if (layout.nodes().isEmpty()) {
             text(g, Component.translatable(editing ? "milequests.empty.edit" : "milequests.empty.chapter"),

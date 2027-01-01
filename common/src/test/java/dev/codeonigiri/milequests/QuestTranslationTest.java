@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static dev.codeonigiri.milequests.QuestStoreTest.awaitReload;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -52,13 +53,13 @@ class QuestTranslationTest {
         QuestStore store = sample();
         assertFalse(store.reloadIfChanged());
         Path file = writeLocale("ja_jp", "{\"quest.welcome.title\": \"First\"}");
-        assertTrue(store.reloadIfChanged());
+        awaitReload(store);
         assertEquals("First", store.book().text("ja_jp", TITLE, ""));
         Files.writeString(file, "{\"quest.welcome.title\": \"Second title\"}");
-        assertTrue(store.reloadIfChanged());
+        awaitReload(store);
         assertEquals("Second title", store.book().text("ja_jp", TITLE, ""));
         Files.delete(file);
-        assertTrue(store.reloadIfChanged());
+        awaitReload(store);
         assertEquals("Welcome", store.book().text("ja_jp", TITLE, "Welcome"));
         assertFalse(store.reloadIfChanged());
     }

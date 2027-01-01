@@ -13,9 +13,13 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.WatchKey;
+import java.nio.file.WatchService;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,21 +28,30 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Stream;
 
+import static java.nio.file.StandardWatchEventKinds.ENTRY_CREATE;
+import static java.nio.file.StandardWatchEventKinds.ENTRY_DELETE;
+import static java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY;
+
 /**
  * Quests on disk: {@code chapters/<chapter>/chapter.toml} plus one {@code <quest>.toml} per quest
  * beside it. File and directory names are the ids.
  */
-public final class QuestStore {
+public final class QuestStore implements AutoCloseable {
     private static final String CHAPTER_FILE = "chapter.toml";
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
+    private final Path root;
     private final Path chapters;
     private final Path lang;
     private QuestBook book = new QuestBook();
     private List<String> errors = new ArrayList<>();
     private List<FileStamp> fingerprint = List.of();
+    private WatchService watcher;
+    private Map<Path, WatchKey> watched = Map.of();
+    private boolean closed;
 
     public QuestStore(Path root) {
+        this.root = root;
         this.chapters = root.resolve("chapters");
         this.lang = root.resolve("lang");
     }
@@ -54,6 +67,17 @@ public final class QuestStore {
 
     /** Reloads if any file was added, removed or changed. */
     public boolean reloadIfChanged() {
+        if (watcher != null && !drainWatchEvents()
+                && watched.containsKey(chapters) == Files.isDirectory(chapters)
+                && watched.containsKey(lang) == Files.isDirectory(lang)) {
+            return false;
+        }
+        return reloadIfChangedOnDisk();
+    }
+
+    /** Checks disk directly for callers that cannot wait for watch events to arrive. */
+    public boolean reloadIfChangedOnDisk() {
+        prepareWatches();
         List<FileStamp> current = fingerprint();
         if (current.equals(fingerprint)) {
             return false;
@@ -63,7 +87,71 @@ public final class QuestStore {
     }
 
     public void reload() {
+        prepareWatches();
         reload(fingerprint());
+    }
+
+    private boolean drainWatchEvents() {
+        boolean dirty = false;
+        WatchKey key;
+        while ((key = watcher.poll()) != null) {
+            boolean events = !key.pollEvents().isEmpty();
+            boolean valid = key.reset();
+            dirty |= events || !valid;
+        }
+        return dirty;
+    }
+
+    private void prepareWatches() {
+        if (closed) {
+            return;
+        }
+        try {
+            if (watcher == null) {
+                watcher = root.getFileSystem().newWatchService();
+            } else {
+                drainWatchEvents();
+            }
+            Map<Path, WatchKey> current = new HashMap<>();
+            watch(current, root);
+            watch(current, chapters);
+            for (Path chapter : list(chapters)) {
+                watch(current, chapter);
+            }
+            watch(current, lang);
+            Set<WatchKey> active = new HashSet<>(current.values());
+            for (WatchKey key : watched.values()) {
+                if (!active.contains(key)) {
+                    key.cancel();
+                }
+            }
+            watched = current;
+        } catch (IOException | UncheckedIOException | UnsupportedOperationException | SecurityException e) {
+            closeWatcher();
+        }
+    }
+
+    private void watch(Map<Path, WatchKey> current, Path directory) throws IOException {
+        if (Files.isDirectory(directory)) {
+            current.put(directory, directory.register(watcher, ENTRY_CREATE, ENTRY_MODIFY, ENTRY_DELETE));
+        }
+    }
+
+    @Override
+    public void close() {
+        closed = true;
+        closeWatcher();
+    }
+
+    private void closeWatcher() {
+        if (watcher != null) {
+            try {
+                watcher.close();
+            } catch (IOException ignored) {
+            }
+            watcher = null;
+            watched = Map.of();
+        }
     }
 
     private void reload(List<FileStamp> current) {

@@ -67,4 +67,40 @@ class NodeShapeTest {
         assertEquals(new NodeShape.Row(11, 13), NodeShape.row("diamond", size, 0));
         assertFalse(NodeShape.contains("square", 0, 0, 0, 0, 0));
     }
+
+    @Test
+    void mergedRectanglesPaintTheSamePixelsAsScanlines() {
+        for (String shape : Quest.SHAPES) {
+            for (int size : List.of(1, 2, 12, 23, 24, 72)) {
+                int[][] border = pixels(NodeShape.edgeRects(shape, size), size);
+                int[][] inside = pixels(NodeShape.interiorRects(shape, size), size);
+                for (int y = 0; y < size; y++) {
+                    NodeShape.Row row = NodeShape.calculateRow(shape, size, y);
+                    NodeShape.Row interior = NodeShape.interior(shape, size, y, row);
+                    for (int x = 0; x < size; x++) {
+                        boolean fill = interior.contains(x);
+                        boolean edge = row.contains(x) && ("square".equals(shape) || !fill);
+                        assertEquals(edge ? 1 : 0, border[y][x], shape);
+                        assertEquals(fill ? 1 : 0, inside[y][x], shape);
+                    }
+                }
+            }
+        }
+        assertEquals(1, NodeShape.edgeRects("square", 24).size());
+        assertEquals(1, NodeShape.interiorRects("square", 24).size());
+        assertTrue(NodeShape.interiorRects("rsquare", 24).size() < 22);
+        assertTrue(NodeShape.edgeRects("rsquare", 24).stream().anyMatch(rect -> rect.bottom() - rect.top() > 1));
+    }
+
+    private static int[][] pixels(List<NodeShape.Rect> rects, int size) {
+        int[][] pixels = new int[size][size];
+        for (NodeShape.Rect rect : rects) {
+            for (int y = rect.top(); y < rect.bottom(); y++) {
+                for (int x = rect.left(); x < rect.right(); x++) {
+                    pixels[y][x]++;
+                }
+            }
+        }
+        return pixels;
+    }
 }
