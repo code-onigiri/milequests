@@ -2,7 +2,9 @@ package dev.codeonigiri.milequests.client;
 
 import net.minecraft.client.gui.GuiGraphics;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 final class NodeShape {
@@ -19,6 +21,9 @@ final class NodeShape {
         boolean contains(double x) {
             return x >= left && x < right;
         }
+    }
+
+    record Rect(int left, int top, int right, int bottom) {
     }
 
     static Row row(String shape, int size, int dy) {
@@ -65,62 +70,79 @@ final class NodeShape {
     }
 
     static void draw(GuiGraphics g, String shape, int x, int y, int size, int fill, int edge) {
-        if ("square".equals(shape)) {
-            g.fill(x, y, x + size, y + size, edge);
-            fillInterior(g, shape, x, y, size, fill);
-            return;
-        }
         Geometry geometry = geometry(shape, size);
-        for (int dy = 0; dy < size; dy++) {
-            Row row = geometry.rows()[dy];
-            Row inside = geometry.interiors()[dy];
-            if (inside.left < inside.right) {
-                fillRow(g, x, y + dy, row.left, inside.left, edge);
-                fillRow(g, x, y + dy, inside.left, inside.right, fill);
-                fillRow(g, x, y + dy, inside.right, row.right, edge);
-            } else {
-                fillRow(g, x, y + dy, row.left, row.right, edge);
-            }
-        }
+        fillRects(g, x, y, geometry.edges(), edge);
+        fillRects(g, x, y, geometry.interiors(), fill);
     }
 
     static void fillInterior(GuiGraphics g, String shape, int x, int y, int size, int color) {
-        if ("square".equals(shape)) {
-            g.fill(x + 1, y + 1, x + size - 1, y + size - 1, color);
-            return;
-        }
-        Row[] interiors = geometry(shape, size).interiors();
-        for (int dy = 1; dy < size - 1; dy++) {
-            Row inside = interiors[dy];
-            fillRow(g, x, y + dy, inside.left, inside.right, color);
+        fillRects(g, x, y, geometry(shape, size).interiors(), color);
+    }
+
+    private static void fillRects(GuiGraphics g, int x, int y, List<Rect> rects, int color) {
+        for (Rect rect : rects) {
+            g.fill(x + rect.left(), y + rect.top(), x + rect.right(), y + rect.bottom(), color);
         }
     }
 
-    private static void fillRow(GuiGraphics g, int x, int y, int left, int right, int color) {
-        if (left < right) {
-            g.fill(x + left, y, x + right, y + 1, color);
+    private static void appendSpan(List<Rect> rects, int y, int left, int right) {
+        if (left >= right) {
+            return;
         }
+        int last = rects.size() - 1;
+        if (last >= 0) {
+            Rect prev = rects.get(last);
+            if (prev.bottom() == y && prev.left() == left && prev.right() == right) {
+                rects.set(last, new Rect(left, prev.top(), right, y + 1));
+                return;
+            }
+        }
+        rects.add(new Rect(left, y, right, y + 1));
+    }
+
+    static List<Rect> edgeRects(String shape, int size) {
+        return geometry(shape, size).edges();
+    }
+
+    static List<Rect> interiorRects(String shape, int size) {
+        return geometry(shape, size).interiors();
     }
 
     private static Geometry geometry(String shape, int size) {
         return GEOMETRY.computeIfAbsent(new Shape(shape, size), key -> {
             Row[] rows = new Row[size];
-            Row[] interiors = new Row[size];
+            List<Rect> interiors = new ArrayList<>();
+            List<Rect> edges = new ArrayList<>();
+            List<Rect> rightEdges = new ArrayList<>();
+            boolean square = "square".equals(shape);
+            if (square && size > 0) {
+                edges.add(new Rect(0, 0, size, size));
+            }
             for (int y = 0; y < size; y++) {
                 rows[y] = calculateRow(shape, size, y);
             }
             for (int y = 0; y < size; y++) {
-                interiors[y] = interior(rows[y], y == 0 ? EMPTY : rows[y - 1],
+                Row row = rows[y];
+                Row inside = interior(row, y == 0 ? EMPTY : rows[y - 1],
                         y == size - 1 ? EMPTY : rows[y + 1]);
+                appendSpan(interiors, y, inside.left(), inside.right());
+                if (!square) {
+                    boolean hasInterior = inside.left() < inside.right();
+                    appendSpan(edges, y, row.left(), hasInterior ? inside.left() : row.right());
+                    if (hasInterior) {
+                        appendSpan(rightEdges, y, inside.right(), row.right());
+                    }
+                }
             }
-            return new Geometry(rows, interiors);
+            edges.addAll(rightEdges);
+            return new Geometry(rows, List.copyOf(edges), List.copyOf(interiors));
         });
     }
 
     private record Shape(String name, int size) {
     }
 
-    private record Geometry(Row[] rows, Row[] interiors) {
+    private record Geometry(Row[] rows, List<Rect> edges, List<Rect> interiors) {
     }
 
     private static double[][] polygon(int sides) {

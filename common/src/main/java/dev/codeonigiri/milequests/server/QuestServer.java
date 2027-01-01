@@ -113,6 +113,7 @@ public final class QuestServer {
     }
 
     public void stop() {
+        store.close();
         save();
         bookSync.clear();
         progressPermissions.clear();
@@ -480,7 +481,7 @@ public final class QuestServer {
         if (!canEdit(player)) {
             return;
         }
-        if (store.reloadIfChanged()) {
+        if (store.reloadIfChangedOnDisk()) {
             bookChanged();
         }
         String id = Maps.str(message, "id");
@@ -599,7 +600,7 @@ public final class QuestServer {
 
     private int exportTranslations(CommandSourceStack source, String locale) {
         try {
-            if (store.reloadIfChanged()) {
+            if (store.reloadIfChangedOnDisk()) {
                 bookChanged();
             }
             QuestStore.TranslationExport result = store.exportTranslations(locale);
@@ -615,7 +616,7 @@ public final class QuestServer {
 
     private int missingTranslations(CommandSourceStack source, String locale) {
         try {
-            if (store.reloadIfChanged()) {
+            if (store.reloadIfChangedOnDisk()) {
                 bookChanged();
             }
             int missing = store.missingTranslations(locale);

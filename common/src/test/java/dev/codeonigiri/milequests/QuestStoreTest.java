@@ -12,8 +12,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -22,6 +24,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class QuestStoreTest {
@@ -131,9 +134,85 @@ class QuestStoreTest {
         assertFalse(store.reloadIfChanged());
 
         Files.writeString(a, "title = \"Changed outside\"\n");
-        assertTrue(store.reloadIfChanged());
+        awaitReload(store);
         assertEquals("Changed outside", store.book().quests().get("a").title());
         assertFalse(store.reloadIfChanged());
+    }
+
+    @Test
+    void watchesNewAndDeletedChaptersQuestsAndLanguages() throws Exception {
+        try (QuestStore store = new QuestStore(root)) {
+            store.reload();
+            assertFalse(store.reloadIfChanged());
+
+            Path chapter = Files.createDirectories(root.resolve("chapters/start"));
+            Path metadata = Files.writeString(chapter.resolve("chapter.toml"), "title = \"Start\"");
+            awaitReload(store);
+            assertEquals(Set.of("start"), store.book().chapters().keySet());
+
+            Path quest = Files.writeString(chapter.resolve("a.toml"), "title = \"First\"");
+            awaitReload(store);
+            assertEquals("First", store.book().quests().get("a").title());
+            Files.writeString(quest, "title = \"Updated quest\"");
+            awaitReload(store);
+            assertEquals("Updated quest", store.book().quests().get("a").title());
+            Files.delete(quest);
+            awaitReload(store);
+            assertTrue(store.book().quests().isEmpty());
+
+            Path another = Files.createDirectory(root.resolve("chapters/another"));
+            Path anotherQuest = Files.writeString(another.resolve("b.toml"), "title = \"Second\"");
+            awaitReload(store);
+            assertEquals("Second", store.book().quests().get("b").title());
+            Files.writeString(anotherQuest, "title = \"Updated second quest\"");
+            awaitReload(store);
+            assertEquals("Updated second quest", store.book().quests().get("b").title());
+            Files.delete(anotherQuest);
+            Files.delete(another);
+            Files.delete(metadata);
+            Files.delete(chapter);
+            awaitReload(store);
+            assertTrue(store.book().chapters().isEmpty());
+
+            Path lang = Files.createDirectory(root.resolve("lang"));
+            Path locale = Files.writeString(lang.resolve("en_us.json"), "{\"test\": \"First\"}");
+            awaitReload(store);
+            assertEquals("First", store.book().translations("en_us").get("test"));
+            Files.writeString(locale, "{\"test\": \"Second title\"}");
+            awaitReload(store);
+            assertEquals("Second title", store.book().translations("en_us").get("test"));
+            Files.delete(locale);
+            awaitReload(store);
+            assertTrue(store.book().translations("en_us").isEmpty());
+            assertFalse(store.reloadIfChanged());
+        }
+    }
+
+    @Test
+    void checksTheFingerprintWhenWatchingIsUnsupported() throws IOException {
+        try (var zip = FileSystems.newFileSystem(root.resolve("quests.zip"), Map.of("create", "true"));
+                var store = new QuestStore(zip.getPath("/"))) {
+            Path chapter = Files.createDirectories(zip.getPath("/chapters/start"));
+            Path quest = Files.writeString(chapter.resolve("a.toml"), "title = \"First\"");
+            store.reload();
+            assertFalse(store.reloadIfChanged());
+            Files.writeString(quest, "title = \"Longer title\"");
+            assertTrue(store.reloadIfChanged());
+            assertEquals("Longer title", store.book().quests().get("a").title());
+            assertFalse(store.reloadIfChanged());
+        }
+    }
+
+    static void awaitReload(QuestStore store) {
+        assertTimeout(Duration.ofSeconds(2), () -> {
+            for (int attempt = 0; attempt < 100; attempt++) {
+                if (store.reloadIfChanged()) {
+                    return;
+                }
+                Thread.sleep(10);
+            }
+            assertTrue(store.reloadIfChanged(), "Expected a filesystem change");
+        });
     }
 
     @Test
